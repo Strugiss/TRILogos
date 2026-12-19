@@ -11,13 +11,17 @@ tecnico e `messaggio_it` (testo italiano di riserva); la GUI traduce con i
 propri dizionari e ripiega sul messaggio italiano.
 
 Regole (decisione PA-9 e §4 del documento di architettura):
-- il pacchetto e' uno zip piatto con esattamente i 9 file di FILE_ATTESI;
+- Windows: il pacchetto e' uno zip piatto con esattamente i 9 file di
+  FILE_ATTESI; Linux x86_64: un tar.gz piatto con i 12 file di
+  FILE_ATTESI_LINUX (PL-4, PL-8);
 - niente fiducia cieca: URL validati, limiti su JSON/pacchetto/estrazione,
   SHA-256 e dimensione obbligatori, nessuna esecuzione durante download ed
   estrazione;
-- i dati dell'utente (dati\\, %APPDATA%\\TRILogos) non sono mai toccati:
-  lo script .cmd sostituisce solo i file del programma e il template
-  config.json accanto all'exe.
+- i dati dell'utente (dati/, %APPDATA%\\TRILogos, ~/.local/share/TRILogos)
+  non sono mai toccati: lo script .cmd/.sh sostituisce solo i file del
+  programma e il template config.json accanto all'eseguibile;
+- i parametri `piattaforma` nuovi hanno default che riproducono il ramo
+  Windows storico (PL-7..PL-9, §3.4): la GUI passa piattaforma_pacchetto().
 """
 from __future__ import annotations
 
@@ -25,11 +29,13 @@ import hashlib
 import json
 import math
 import os
+import platform
 import re
 import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import threading
 import zipfile
 from dataclasses import dataclass
@@ -58,6 +64,25 @@ FILE_ATTESI = (
     "LEGGIMI_Portable.txt",
     "config.json",
 )
+# Linux x86_64 (PL-4, PL-5): 12 file piatti; niente ICO nel pacchetto.
+FILE_ATTESI_LINUX = (
+    "TRILogos",
+    "avvia_trilogos.sh",
+    "trilogos.desktop",
+    "installa_trilogos_desktop.sh",
+    "LEGGIMI_Linux.txt",
+    "README.md",
+    "TUTORIAL.md",
+    "TUTORIAL_EN.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "icona_trilogos.png",
+    "config.json",
+)
+ESEGUIBILI_LINUX = (
+    "TRILogos", "avvia_trilogos.sh", "installa_trilogos_desktop.sh")
+PIATTAFORMA_WINDOWS = "windows"
+PIATTAFORMA_LINUX = "linux-x86_64"
 MAX_JSON_BYTE = 64 * 1024
 MAX_DIMENSIONE_PACCHETTO = 256 * 1024 * 1024
 MAX_ESTRATTO_BYTE = 512 * 1024 * 1024
@@ -68,6 +93,7 @@ TIMEOUT_PACCHETTO = (10, 30)
 MARGINE_SPAZIO = 64 * 1024 * 1024
 CARTELLA_AGGIORNAMENTI = "Aggiornamenti"
 NOME_SCRIPT = "applica_aggiornamento.cmd"
+NOME_SCRIPT_LINUX = "applica_aggiornamento.sh"
 NOME_ESITO = "esito_aggiornamento.json"
 NOME_LOG = "aggiornamento.log"
 MAX_ATTESA_PROCESSO = 120
@@ -82,6 +108,7 @@ STATO_DISPONIBILE = "disponibile"
 STATO_LOCALE_PIU_RECENTE = "locale_piu_recente"
 STATO_ERRORE_RETE = "errore_rete"
 STATO_FILE_NON_VALIDO = "file_non_valido"
+STATO_PACCHETTO_ASSENTE = "pacchetto_assente"
 
 # Motivi di rifiuto del version.json (chiave breve -> italiano di riserva).
 _MOTIVI_IT = {
@@ -115,9 +142,65 @@ def url_pacchetto_riserva(versione: str) -> str:
             "TRILogos_%s_portable_win64.zip" % versione)
 
 
-def nome_archivio(versione: str) -> str:
-    """Nome del pacchetto di una versione (zip piatto)."""
+def url_pacchetto_primario_linux(versione: str) -> str:
+    """URL GitHub (primario) del pacchetto Linux x86_64 di una versione."""
+    return ("https://github.com/Strugiss/TRILogos/releases/latest/download/"
+            "TRILogos_%s_linux_x86_64.tar.gz" % versione)
+
+
+def url_pacchetto_riserva_linux(versione: str) -> str:
+    """URL AlterVista (riserva) del pacchetto Linux x86_64 di una versione."""
+    return ("https://n47lab.altervista.org/trilogos/file/"
+            "TRILogos_%s_linux_x86_64.tar.gz" % versione)
+
+
+def nome_archivio(versione: str, piattaforma: Optional[str] = None) -> str:
+    """Nome del pacchetto di una versione: zip piatto su Windows (default
+    storico), tar.gz su Linux x86_64."""
+    if piattaforma == PIATTAFORMA_LINUX:
+        return "TRILogos_%s_linux_x86_64.tar.gz" % versione
     return "TRILogos_%s_portable_win64.zip" % versione
+
+
+def nome_script(piattaforma: Optional[str] = None) -> str:
+    """Nome dello script di applicazione: .cmd su Windows (default),
+    .sh su Linux x86_64."""
+    if piattaforma == PIATTAFORMA_LINUX:
+        return NOME_SCRIPT_LINUX
+    return NOME_SCRIPT
+
+
+def piattaforma_pacchetto() -> str:
+    """Piattaforma corrente del pacchetto: 'windows' su nt; 'linux-x86_64'
+    su Linux x86_64; '' altrove."""
+    if os.name == "nt":
+        return PIATTAFORMA_WINDOWS
+    try:
+        if sys.platform.startswith("linux") and platform.machine().lower() in (
+                "x86_64", "amd64"):
+            return PIATTAFORMA_LINUX
+    except Exception:
+        pass
+    return ""
+
+
+def file_attesi_piattaforma(piattaforma: Optional[str] = None) -> tuple:
+    """File attesi del pacchetto: FILE_ATTESI (Windows) o FILE_ATTESI_LINUX
+    (Linux x86_64); senza argomento usa la piattaforma corrente."""
+    if piattaforma is None:
+        piattaforma = piattaforma_pacchetto()
+    if piattaforma == PIATTAFORMA_LINUX:
+        return FILE_ATTESI_LINUX
+    return FILE_ATTESI
+
+
+@dataclass
+class InfoPiattaforma:
+    """Sezione pacchetto di una piattaforma: URL, impronta e dimensione."""
+    pacchetto: str
+    pacchetto_riserva: str
+    sha256: str
+    dimensione: int
 
 
 @dataclass
@@ -129,6 +212,23 @@ class InfoVersione:
     sha256: str
     dimensione: int
     note: str
+    linux: Optional[InfoPiattaforma] = None
+
+
+def info_pacchetto(info: InfoVersione,
+                   piattaforma: Optional[str] = None
+                   ) -> Optional[InfoPiattaforma]:
+    """Pacchetto della piattaforma richiesta: Windows dai 7 campi storici,
+    Linux da info.linux; None se la piattaforma non ha pacchetto."""
+    if piattaforma is None:
+        piattaforma = PIATTAFORMA_WINDOWS
+    if piattaforma == PIATTAFORMA_LINUX:
+        return info.linux
+    if piattaforma == PIATTAFORMA_WINDOWS:
+        return InfoPiattaforma(
+            pacchetto=info.pacchetto, pacchetto_riserva=info.pacchetto_riserva,
+            sha256=info.sha256, dimensione=info.dimensione)
+    return None
 
 
 @dataclass
@@ -347,10 +447,41 @@ def analizza_versione(testo,
     note = campo("note", str, "tipo")
     if len(note) > MAX_NOTE_CHAR:
         note = note[:MAX_NOTE_CHAR]
+    linux = None
+    if "linux-x86_64" in dati:
+        sezione = dati.get("linux-x86_64")
+        if not isinstance(sezione, dict):
+            raise _campo_non_valido("linux-x86_64", "tipo")
+
+        def campo_linux(nome: str, tipo, motivo: str):
+            campo_pieno = "linux-x86_64." + nome
+            if nome not in sezione:
+                raise _campo_non_valido(campo_pieno, "mancante")
+            valore = sezione.get(nome)
+            if not isinstance(valore, tipo) or (
+                    tipo is int and type(valore) is not int):
+                raise _campo_non_valido(campo_pieno, "tipo")
+            return valore
+
+        p_linux = campo_linux("pacchetto", str, "url")
+        if not url_consentito(p_linux):
+            raise _campo_non_valido("linux-x86_64.pacchetto", "url")
+        pr_linux = campo_linux("pacchetto_riserva", str, "url")
+        if not url_consentito(pr_linux):
+            raise _campo_non_valido("linux-x86_64.pacchetto_riserva", "url")
+        sha_linux = campo_linux("sha256", str, "formato").lower()
+        if not SHA256_RE.match(sha_linux):
+            raise _campo_non_valido("linux-x86_64.sha256", "formato")
+        dim_linux = campo_linux("dimensione", int, "formato")
+        if dim_linux <= 0 or dim_linux > max_dimensione:
+            raise _campo_non_valido("linux-x86_64.dimensione", "fuori_limite")
+        linux = InfoPiattaforma(
+            pacchetto=p_linux, pacchetto_riserva=pr_linux,
+            sha256=sha_linux, dimensione=dim_linux)
     return InfoVersione(
         versione=versione, data=data_val, pacchetto=pacchetto,
         pacchetto_riserva=pacchetto_riserva, sha256=sha256,
-        dimensione=dimensione, note=note)
+        dimensione=dimensione, note=note, linux=linux)
 
 
 def entry_zip_valida(info: zipfile.ZipInfo,
@@ -518,8 +649,11 @@ def leggi_versione(url_primario: str = URL_VERSIONE_PRIMARIO,
 def controlla_aggiornamenti(versione_locale: str = VERSIONE,
                             url_primario: str = URL_VERSIONE_PRIMARIO,
                             url_riserva: str = URL_VERSIONE_RISERVA,
-                            timeout=TIMEOUT_VERSIONE) -> EsitoControllo:
-    """Controllo su richiesta: non solleva per errori previsti."""
+                            timeout=TIMEOUT_VERSIONE,
+                            piattaforma: Optional[str] = None) -> EsitoControllo:
+    """Controllo su richiesta: non solleva per errori previsti.
+    `piattaforma`: None riproduce il ramo Windows storico; su Linux x86_64
+    con versione nuova ma senza sezione linux-x86_64 -> pacchetto_assente."""
     confronta_versioni(versione_locale, versione_locale)
     try:
         info, sorgente = leggi_versione(
@@ -533,6 +667,14 @@ def controlla_aggiornamenti(versione_locale: str = VERSIONE,
             STATO_FILE_NON_VALIDO, versione_locale, messaggio=str(errore),
             dettaglio=errore.dettaglio)
     stato = valuta_aggiornamento(versione_locale, info.versione)
+    if (piattaforma == PIATTAFORMA_LINUX
+            and stato == STATO_DISPONIBILE and info.linux is None):
+        return EsitoControllo(
+            stato=STATO_PACCHETTO_ASSENTE, versione_locale=versione_locale,
+            info=info, sorgente=sorgente,
+            messaggio=("Nuova versione %s pubblicata, ma senza pacchetto "
+                       "per Linux x86_64." % info.versione),
+            dettaglio="linux-x86_64: sezione assente")
     return EsitoControllo(
         stato=stato, versione_locale=versione_locale, info=info,
         sorgente=sorgente)
@@ -575,13 +717,23 @@ def scarica_aggiornamento(info: InfoVersione, cartella: Path,
                           progress: Optional[Callable[[int, int], None]] = None,
                           cancel: Optional[threading.Event] = None,
                           timeout=TIMEOUT_PACCHETTO,
-                          on_sorgente: Optional[Callable[[int, str], None]] = None
+                          on_sorgente: Optional[Callable[[int, str], None]] = None,
+                          piattaforma: Optional[str] = None
                           ) -> EsitoDownload:
-    """Scarica il pacchetto in cartella/TRILogos_<v>_portable_win64.zip con
-    file .part, SHA-256 incrementale, verifica dimensione e fallback alla
-    riserva. Annullamento utente: nessun fallback, .part rimosso."""
+    """Scarica il pacchetto in cartella/<nome_archivio> (zip su Windows,
+    tar.gz su Linux x86_64; default storico: Windows) con file .part,
+    SHA-256 incrementale, verifica dimensione e fallback alla riserva.
+    Annullamento utente: nessun fallback, .part rimosso."""
     cartella = Path(cartella)
-    dimensione = int(info.dimensione)
+    piattaforma_eff = (PIATTAFORMA_WINDOWS if piattaforma is None
+                       else piattaforma)
+    pacchetto = info_pacchetto(info, piattaforma_eff)
+    if pacchetto is None:
+        raise ErroreDownload(
+            "Nessun pacchetto per questa piattaforma.",
+            dettaglio="piattaforma: %s" % (piattaforma_eff or "sconosciuta"),
+            codice="agg_err_piattaforma")
+    dimensione = int(pacchetto.dimensione)
     try:
         libero = shutil.disk_usage(_antenato_esistente(cartella)).free
     except OSError as errore:
@@ -601,7 +753,7 @@ def scarica_aggiornamento(info: InfoVersione, cartella: Path,
     if cancel is not None and cancel.is_set():
         raise AggiornamentoAnnullato("Download annullato.",
                                      dettaglio="annullato prima dell'avvio")
-    finale = cartella / nome_archivio(info.versione)
+    finale = cartella / nome_archivio(info.versione, piattaforma_eff)
     parziale = Path(str(finale) + ".part")
     creata_da_noi = False
 
@@ -632,8 +784,8 @@ def scarica_aggiornamento(info: InfoVersione, cartella: Path,
         except OSError:
             pass
     sorgenti = []
-    for url, da_riserva in ((info.pacchetto, False),
-                            (info.pacchetto_riserva, True)):
+    for url, da_riserva in ((pacchetto.pacchetto, False),
+                            (pacchetto.pacchetto_riserva, True)):
         if not any(esistente == url for esistente, _ in sorgenti):
             sorgenti.append((url, da_riserva))
     errori = []
@@ -751,7 +903,7 @@ def scarica_aggiornamento(info: InfoVersione, cartella: Path,
                     "ricevuta %d" % (dimensione, fatto),
                     dettaglio="attesa %d, ricevuta %d" % (dimensione, fatto)))
                 continue
-            if hasher.hexdigest() != info.sha256.lower():
+            if hasher.hexdigest() != pacchetto.sha256.lower():
                 pulisci_parziale()
                 errori.append(ErroreHash(
                     "SHA-256 del pacchetto non valido: il file scaricato non "
@@ -806,19 +958,31 @@ def _errore_voce(motivo: str, dettaglio: str) -> ErrorePacchetto:
         dettaglio=dettaglio, codice=codice)
 
 
-def estrai_pacchetto(zip_path: Path, cartella_destinazione: Path,
-                     file_attesi: tuple = FILE_ATTESI,
+def estrai_pacchetto(archivio: Path, cartella_destinazione: Path,
+                     file_attesi: Optional[tuple] = None,
                      max_estratto: int = MAX_ESTRATTO_BYTE,
-                     max_file: int = MAX_FILE_BYTE) -> Path:
-    """Estrazione sicura in due fasi: valida TUTTE le voci (allowlist esatta,
-    niente traversal/extra/mancanti/duplicati/directory/link/cifrate/oversize)
-    prima di scrivere; staging <nome>.tmp poi rename in destinazione."""
-    zip_path = Path(zip_path)
+                     max_file: int = MAX_FILE_BYTE,
+                     piattaforma: Optional[str] = None) -> Path:
+    """Estrazione sicura in due fasi, con dispatch per piattaforma (PL-8):
+    Windows (default storico) -> ZIP con FILE_ATTESI; Linux x86_64 -> tar.gz
+    con FILE_ATTESI_LINUX (estrai_pacchetto_tar). `file_attesi` esplicito
+    ha precedenza. Valida TUTTE le voci prima di scrivere; staging
+    <nome>.tmp poi rename in destinazione."""
+    piattaforma_eff = (PIATTAFORMA_WINDOWS if piattaforma is None
+                       else piattaforma)
+    if piattaforma_eff != PIATTAFORMA_WINDOWS:
+        attesi_tar = (FILE_ATTESI_LINUX if file_attesi is None
+                      else tuple(file_attesi))
+        return estrai_pacchetto_tar(
+            archivio, cartella_destinazione, file_attesi=attesi_tar,
+            max_estratto=max_estratto, max_file=max_file)
+    zip_path = Path(archivio)
     cartella_destinazione = Path(cartella_destinazione)
+    attesi = FILE_ATTESI if file_attesi is None else tuple(file_attesi)
     tmp = cartella_destinazione.with_name(
         cartella_destinazione.name + ".tmp")
     try:
-        archivio = zipfile.ZipFile(zip_path)
+        archivio_zip = zipfile.ZipFile(zip_path)
     except (zipfile.BadZipFile, OSError) as errore:
         raise ErrorePacchetto(
             "Pacchetto di aggiornamento non valido: %s" % errore,
@@ -827,15 +991,15 @@ def estrai_pacchetto(zip_path: Path, cartella_destinazione: Path,
         visti = set()
         per_nome = {}
         totale_dichiarato = 0
-        with archivio:
+        with archivio_zip as archivio:
             for info_entry in archivio.infolist():
                 motivo = entry_zip_valida(
-                    info_entry, file_attesi, max_file, visti)
+                    info_entry, attesi, max_file, visti)
                 if motivo is not None:
                     raise _errore_voce(motivo, info_entry.filename)
                 per_nome[info_entry.filename] = info_entry
                 totale_dichiarato += info_entry.file_size
-            mancanti = [nome for nome in file_attesi if nome not in per_nome]
+            mancanti = [nome for nome in attesi if nome not in per_nome]
             if mancanti:
                 elenco = ", ".join(mancanti)
                 raise ErrorePacchetto(
@@ -857,7 +1021,7 @@ def estrai_pacchetto(zip_path: Path, cartella_destinazione: Path,
             try:
                 scritti = 0
                 base_risolta = tmp.resolve()
-                for nome in file_attesi:
+                for nome in attesi:
                     info_entry = per_nome[nome]
                     destinazione = tmp / nome
                     if destinazione.resolve().parent != base_risolta:
@@ -899,7 +1063,173 @@ def estrai_pacchetto(zip_path: Path, cartella_destinazione: Path,
                     dettaglio="destinazione non valida",
                     codice="agg_err_estrazione")
             contenuti = list(cartella_destinazione.iterdir())
-            if any(voce.name not in file_attesi for voce in contenuti):
+            if any(voce.name not in attesi for voce in contenuti):
+                raise ErrorePacchetto(
+                    "Pacchetto di aggiornamento non valido: destinazione non valida",
+                    dettaglio="destinazione non valida",
+                    codice="agg_err_estrazione")
+            _rimuovi_percorso(cartella_destinazione)
+        try:
+            tmp.replace(cartella_destinazione)
+        except OSError as errore:
+            _rimuovi_percorso(tmp)
+            raise ErrorePacchetto(
+                "Pacchetto di aggiornamento non valido: %s" % errore,
+                dettaglio=str(errore), codice="agg_err_estrazione") from errore
+        return cartella_destinazione
+    except Exception:
+        _rimuovi_percorso(tmp)
+        raise
+
+
+def entry_tar_valida(membro: tarfile.TarInfo,
+                     file_attesi: tuple = FILE_ATTESI_LINUX,
+                     max_file: int = MAX_FILE_BYTE,
+                     visti: Optional[set] = None) -> Optional[str]:
+    """None se il membro del tar e' ammesso, altrimenti il motivo: solo file
+    regolari piatti in allowlist esatta, senza traversal/duplicati/oversize;
+    directory e link rifiutati esplicitamente."""
+    nome = membro.name
+    if membro.isdir():
+        return "directory"
+    if membro.issym() or membro.islnk():
+        return "link"
+    if not membro.isfile():
+        return "nome_non_ammesso"  # chr/blk/fifo/altro non regolare
+    if ("/" in nome or "\\" in nome or nome.startswith("/")
+            or ".." in nome or not nome):
+        return "nome_non_ammesso"
+    if nome not in file_attesi:
+        return "nome_non_ammesso"
+    if not NOME_ENTRY_RE.match(nome):
+        return "nome_non_ammesso"
+    if visti is not None and nome in visti:
+        return "duplicato"
+    if membro.size < 0 or membro.size > max_file:
+        return "dimensione"
+    if visti is not None:
+        visti.add(nome)
+    return None
+
+
+def estrai_pacchetto_tar(tar_path: Path, cartella_destinazione: Path,
+                         file_attesi: tuple = FILE_ATTESI_LINUX,
+                         eseguibili: tuple = ESEGUIBILI_LINUX,
+                         max_estratto: int = MAX_ESTRATTO_BYTE,
+                         max_file: int = MAX_FILE_BYTE) -> Path:
+    """Estrazione sicura di un tar.gz piatto (PL-8): valida tutti i membri
+    prima di scrivere (allowlist esatta, niente traversal/extra/mancanti/
+    duplicati/directory/symlink/hardlink/device/FIFO/oversize); staging
+    <nome>.tmp; byte contati == size; permessi normalizzati 755 per gli
+    eseguibili e 644 per gli altri."""
+    tar_path = Path(tar_path)
+    cartella_destinazione = Path(cartella_destinazione)
+    attesi = tuple(file_attesi)
+    tmp = cartella_destinazione.with_name(
+        cartella_destinazione.name + ".tmp")
+    try:
+        archivio = tarfile.open(tar_path, "r:gz")
+    except (tarfile.TarError, OSError, EOFError) as errore:
+        raise ErrorePacchetto(
+            "Pacchetto di aggiornamento non valido: %s" % errore,
+            dettaglio=str(errore), codice="agg_err_estrazione") from errore
+    try:
+        visti = set()
+        per_nome = {}
+        totale_dichiarato = 0
+        with archivio:
+            try:
+                membri = archivio.getmembers()
+            except (tarfile.TarError, OSError, EOFError) as errore:
+                raise ErrorePacchetto(
+                    "Pacchetto di aggiornamento non valido: %s" % errore,
+                    dettaglio=str(errore),
+                    codice="agg_err_estrazione") from errore
+            for membro in membri:
+                motivo = entry_tar_valida(membro, attesi, max_file, visti)
+                if motivo is not None:
+                    raise _errore_voce(motivo, membro.name)
+                per_nome[membro.name] = membro
+                totale_dichiarato += membro.size
+            mancanti = [nome for nome in attesi if nome not in per_nome]
+            if mancanti:
+                elenco = ", ".join(mancanti)
+                raise ErrorePacchetto(
+                    "Pacchetto incompleto: mancano %s" % elenco,
+                    dettaglio=elenco, codice="agg_err_incompleto")
+            if totale_dichiarato > max_estratto:
+                raise ErrorePacchetto(
+                    "Pacchetto di aggiornamento non valido: dimensione totale "
+                    "oltre il limite (%d byte)" % max_estratto,
+                    dettaglio="dimensione totale oltre %d byte" % max_estratto,
+                    codice="agg_err_file_grande")
+            _rimuovi_percorso(tmp)
+            try:
+                tmp.mkdir(parents=True, exist_ok=False)
+            except OSError as errore:
+                raise ErrorePacchetto(
+                    "Pacchetto di aggiornamento non valido: %s" % errore,
+                    dettaglio=str(errore),
+                    codice="agg_err_estrazione") from errore
+            try:
+                scritti = 0
+                base_risolta = tmp.resolve()
+                for nome in attesi:
+                    membro = per_nome[nome]
+                    destinazione = tmp / nome
+                    if destinazione.resolve().parent != base_risolta:
+                        raise _errore_voce("nome_non_ammesso", nome)
+                    if destinazione.exists():
+                        raise _errore_voce("duplicato", nome)
+                    try:
+                        sorgente = archivio.extractfile(membro)
+                    except (tarfile.TarError, KeyError, OSError,
+                            EOFError) as errore:
+                        raise ErrorePacchetto(
+                            "Pacchetto di aggiornamento non valido: %s" % errore,
+                            dettaglio=str(errore),
+                            codice="agg_err_estrazione") from errore
+                    if sorgente is None:
+                        raise _errore_voce("nome_non_ammesso", nome)
+                    try:
+                        with sorgente:
+                            with open(destinazione, "xb") as uscita:
+                                contati = 0
+                                while True:
+                                    blocco = sorgente.read(256 * 1024)
+                                    if not blocco:
+                                        break
+                                    contati += len(blocco)
+                                    scritti += len(blocco)
+                                    if (contati > membro.size
+                                            or scritti > max_estratto):
+                                        raise _errore_voce("dimensione", nome)
+                                    uscita.write(blocco)
+                    except ErrorePacchetto:
+                        raise
+                    except (OSError, tarfile.TarError, EOFError) as errore:
+                        raise ErrorePacchetto(
+                            "Pacchetto di aggiornamento non valido: %s" % errore,
+                            dettaglio=str(errore),
+                            codice="agg_err_estrazione") from errore
+                    if contati != membro.size:
+                        raise _errore_voce("dimensione", nome)
+                    try:
+                        os.chmod(destinazione,
+                                 0o755 if nome in eseguibili else 0o644)
+                    except OSError:
+                        pass
+            except Exception:
+                _rimuovi_percorso(tmp)
+                raise
+        if cartella_destinazione.exists():
+            if not cartella_destinazione.is_dir():
+                raise ErrorePacchetto(
+                    "Pacchetto di aggiornamento non valido: destinazione non valida",
+                    dettaglio="destinazione non valida",
+                    codice="agg_err_estrazione")
+            contenuti = list(cartella_destinazione.iterdir())
+            if any(voce.name not in attesi for voce in contenuti):
                 raise ErrorePacchetto(
                     "Pacchetto di aggiornamento non valido: destinazione non valida",
                     dettaglio="destinazione non valida",
@@ -1076,14 +1406,199 @@ exit /b 2
     return script.replace("@@FILE@@", elenco)
 
 
+def _template_script_posix() -> str:
+    """Template /bin/sh (PL-9) ASCII puro con LF: nessun percorso interpolato,
+    tutto dalle variabili d'ambiente TL_*; usato solo su Linux x86_64."""
+    script = r"""#!/bin/sh
+# TRILogos update script - generated ASCII template, paths from environment
+# Linux x86_64: attende TL_PID e TL_PID_GENITORE (max 120 s), backup in
+# TL_BACKUP, copia con 5 tentativi e cmp -s, rollback, esito JSON, riavvio.
+set -u
+
+if [ -z "${TL_STAGING:-}" ] || [ -z "${TL_TARGET:-}" ] || [ -z "${TL_BACKUP:-}" ] || [ -z "${TL_LOG:-}" ] || [ -z "${TL_ESITO:-}" ] || [ -z "${TL_VERSIONE:-}" ] || [ -z "${TL_VECCHIA:-}" ]; then
+  exit 2
+fi
+
+FILE_ATTESI="TRILogos avvia_trilogos.sh trilogos.desktop installa_trilogos_desktop.sh LEGGIMI_Linux.txt README.md TUTORIAL.md TUTORIAL_EN.md CHANGELOG.md LICENSE icona_trilogos.png config.json"
+ESEGUIBILI="TRILogos avvia_trilogos.sh installa_trilogos_desktop.sh"
+CODICE=""
+
+log() {
+  printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$TL_LOG" 2>/dev/null || true
+}
+
+scrivi_esito() {
+  printf '{"esito":"%s","versione":"%s","da":"%s","errore":"%s"}\n' "$1" "$TL_VERSIONE" "$TL_VECCHIA" "$2" > "$TL_ESITO"
+}
+
+pulizia() {
+  if [ -n "${TL_STAGING:-}" ]; then rm -rf "$TL_STAGING" 2>/dev/null || true; fi
+  if [ -n "${TL_TAR:-}" ]; then rm -f "$TL_TAR" 2>/dev/null || true; fi
+}
+
+riavvia() {
+  if [ -n "${TL_EXE:-}" ] && [ -x "$TL_EXE" ]; then
+    (cd "$TL_TARGET" 2>/dev/null && nohup "$TL_EXE" >/dev/null 2>&1 &) || true
+  fi
+}
+
+nessuna_modifica() {
+  log "$CODICE"
+  scrivi_esito "rollback" "$CODICE"
+  pulizia
+  riavvia
+  exit 1
+}
+
+log "avvio $TL_VECCHIA -> $TL_VERSIONE"
+
+# TL_SALTA_ATTESA=1 solo test: salta l'attesa dei PID
+if [ "${TL_SALTA_ATTESA:-0}" != "1" ]; then
+  attesa=0
+  while :; do
+    vivo=0
+    if [ -n "${TL_PID:-}" ] && kill -0 "$TL_PID" 2>/dev/null; then vivo=1; fi
+    if [ -n "${TL_PID_GENITORE:-}" ] && [ "$TL_PID_GENITORE" != "${TL_PID:-}" ] && kill -0 "$TL_PID_GENITORE" 2>/dev/null; then vivo=1; fi
+    if [ "$vivo" -eq 0 ]; then break; fi
+    if [ "$attesa" -ge 120 ]; then
+      log "attesa_timeout"
+      scrivi_esito "rollback" "attesa_timeout"
+      exit 3
+    fi
+    sleep 1
+    attesa=$((attesa + 1))
+  done
+fi
+
+for F in $FILE_ATTESI; do
+  if [ ! -f "$TL_STAGING/$F" ]; then
+    CODICE="staging_incompleta"
+    nessuna_modifica
+  fi
+done
+for F in $ESEGUIBILI; do
+  if [ ! -x "$TL_STAGING/$F" ]; then
+    CODICE="staging_incompleta"
+    nessuna_modifica
+  fi
+done
+
+if ! mkdir -p "$TL_BACKUP" 2>/dev/null; then
+  CODICE="backup_fallito"
+  nessuna_modifica
+fi
+for F in $FILE_ATTESI; do
+  if [ -e "$TL_TARGET/$F" ]; then
+    if ! cp -p "$TL_TARGET/$F" "$TL_BACKUP/$F" 2>/dev/null; then
+      CODICE="backup_fallito"
+      nessuna_modifica
+    fi
+  fi
+done
+if ! : > "$TL_BACKUP/copiati.txt" 2>/dev/null; then
+  CODICE="backup_fallito"
+  nessuna_modifica
+fi
+
+copia_file() {
+  CF="$1"
+  tent=0
+  esito_copia=1
+  while [ "$tent" -lt 5 ]; do
+    tent=$((tent + 1))
+    if cp -p "$TL_STAGING/$CF" "$TL_TARGET/$CF" 2>/dev/null; then
+      esito_copia=0
+      break
+    fi
+    sleep 1
+  done
+  if [ "$esito_copia" -ne 0 ]; then
+    CODICE="copia_fallita"
+    return 1
+  fi
+  printf '%s\n' "$CF" >> "$TL_BACKUP/copiati.txt" 2>/dev/null || true
+  if ! cmp -s "$TL_STAGING/$CF" "$TL_TARGET/$CF"; then
+    CODICE="verifica_fallita"
+    return 1
+  fi
+  case "$CF" in
+    TRILogos|avvia_trilogos.sh|installa_trilogos_desktop.sh)
+      chmod 755 "$TL_TARGET/$CF" 2>/dev/null || true ;;
+  esac
+  return 0
+}
+
+rollback() {
+  log "rollback $CODICE"
+  fallito=0
+  if [ -f "$TL_BACKUP/copiati.txt" ]; then
+    while IFS= read -r RF; do
+      if [ -z "$RF" ]; then continue; fi
+      if [ -f "$TL_BACKUP/$RF" ]; then
+        rt=0
+        ok=1
+        while [ "$rt" -lt 5 ]; do
+          rt=$((rt + 1))
+          if cp -p "$TL_BACKUP/$RF" "$TL_TARGET/$RF" 2>/dev/null; then
+            ok=0
+            break
+          fi
+          sleep 1
+        done
+        if [ "$ok" -ne 0 ] || ! cmp -s "$TL_BACKUP/$RF" "$TL_TARGET/$RF"; then
+          fallito=1
+        fi
+      else
+        rm -f "$TL_TARGET/$RF" 2>/dev/null || true
+        if [ -e "$TL_TARGET/$RF" ] || [ -L "$TL_TARGET/$RF" ]; then
+          fallito=1
+        fi
+      fi
+    done < "$TL_BACKUP/copiati.txt"
+  fi
+  if [ "$fallito" -ne 0 ]; then
+    scrivi_esito "errore" "rollback_fallito"
+    log "rollback_fallito"
+    riavvia
+    exit 4
+  fi
+  scrivi_esito "rollback" "$CODICE"
+  pulizia
+  riavvia
+  exit 1
+}
+
+for F in $FILE_ATTESI; do
+  if ! copia_file "$F"; then
+    rollback
+  fi
+done
+
+scrivi_esito "ok" ""
+log "ok"
+pulizia
+riavvia
+exit 0
+"""
+    script.encode("ascii")
+    return script.replace("\r\n", "\n")
+
+
 def prepara_script_aggiornamento(cartella_staging: Path, destinazione: Path,
                                  cartella_backup: Path, zip_path: Path,
                                  script_path: Path, esito_path: Path,
-                                 log_path: Path) -> Path:
-    """Scrive il template .cmd ASCII puro (i percorsi arrivano SOLO dalle
-    variabili d'ambiente TL_*). Ritorna il percorso dello script."""
+                                 log_path: Path,
+                                 piattaforma: Optional[str] = None) -> Path:
+    """Scrive il template .cmd ASCII puro (Windows/default storico) o .sh
+    (Linux x86_64): i percorsi arrivano SOLO dalle variabili d'ambiente TL_*.
+    Ritorna il percorso dello script."""
     script_path = Path(script_path)
-    contenuto = _template_script()
+    piattaforma_eff = (PIATTAFORMA_WINDOWS if piattaforma is None
+                       else piattaforma)
+    if piattaforma_eff == PIATTAFORMA_LINUX:
+        contenuto = _template_script_posix()
+    else:
+        contenuto = _template_script()
     try:
         contenuto.encode("ascii")
     except UnicodeEncodeError as errore:
@@ -1093,6 +1608,11 @@ def prepara_script_aggiornamento(cartella_staging: Path, destinazione: Path,
     try:
         script_path.parent.mkdir(parents=True, exist_ok=True)
         script_path.write_bytes(contenuto.encode("ascii"))
+        if piattaforma_eff == PIATTAFORMA_LINUX:
+            try:
+                os.chmod(script_path, 0o644)
+            except OSError:
+                pass
     except OSError as errore:
         raise ErroreAggiornamento(
             "Impossibile scrivere lo script in %s" % script_path.parent,
@@ -1102,10 +1622,35 @@ def prepara_script_aggiornamento(cartella_staging: Path, destinazione: Path,
 
 
 def avvia_script_aggiornamento(script_path: Path, ambiente: dict,
-                               destinazione: Path) -> subprocess.Popen:
-    """Avvia lo script con cmd.exe /d /c e CREATE_NO_WINDOW (mai shell=True);
-    su errore elimina lo script e solleva ErroreAggiornamento."""
+                               destinazione: Path,
+                               piattaforma: Optional[str] = None
+                               ) -> subprocess.Popen:
+    """Avvia lo script: cmd.exe /d /c + CREATE_NO_WINDOW su Windows (default
+    storico); /bin/sh + start_new_session su Linux x86_64; mai shell=True.
+    Su errore elimina lo script e solleva ErroreAggiornamento."""
     script_path = Path(script_path)
+    piattaforma_eff = (PIATTAFORMA_WINDOWS if piattaforma is None
+                       else piattaforma)
+    if piattaforma_eff == PIATTAFORMA_LINUX:
+        try:
+            return subprocess.Popen(
+                ["/bin/sh", str(script_path)],
+                cwd=str(destinazione),
+                env={**os.environ, **ambiente},
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                start_new_session=True,
+            )
+        except OSError as errore:
+            try:
+                script_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise ErroreAggiornamento(
+                "Impossibile avviare lo script di aggiornamento: %s" % errore,
+                dettaglio=str(errore), codice="agg_err_avvio_script") from errore
     if os.name != "nt":
         try:
             script_path.unlink(missing_ok=True)
@@ -1173,11 +1718,11 @@ def leggi_esito_aggiornamento(cartella_aggiornamenti: Path) -> Optional[dict]:
 
 def pulisci_residui(cartella_aggiornamenti: Path,
                     versione_corrente: str) -> list:
-    """Rimuove i residui in Aggiornamenti: esito non consumato, script, *.part,
-    zip TRILogos_*.zip; cartelle X.Y.Z diverse dalla versione corrente,
-    *.tmp, backup oltre il più recente. Conserva log e ultimo backup.
-    Non segue link; se la cartella non esiste non crea nulla; la rimuove se
-    resta vuota. Ritorna i nomi rimossi."""
+    """Rimuove i residui in Aggiornamenti: esito non consumato, script (.cmd
+    e .sh), *.part, archivi TRILogos_*.zip e TRILogos_*.tar.gz; cartelle
+    X.Y.Z diverse dalla versione corrente, *.tmp, backup oltre il più recente.
+    Conserva log e ultimo backup. Non segue link; se la cartella non esiste
+    non crea nulla; la rimuove se resta vuota. Ritorna i nomi rimossi."""
     cartella = Path(cartella_aggiornamenti)
     rimossi = []
     if not cartella.exists() or not cartella.is_dir():
@@ -1205,9 +1750,11 @@ def pulisci_residui(cartella_aggiornamenti: Path,
             if voce.is_symlink():
                 continue
             if voce.is_file() and (
-                    nome in (NOME_ESITO, NOME_SCRIPT)
+                    nome in (NOME_ESITO, NOME_SCRIPT, NOME_SCRIPT_LINUX)
                     or nome.endswith(".part")
-                    or (nome.startswith("TRILogos_") and nome.endswith(".zip"))):
+                    or (nome.startswith("TRILogos_") and (
+                        nome.endswith(".zip")
+                        or nome.endswith(".tar.gz")))):
                 elimina(voce)
         except OSError:
             continue
@@ -1308,4 +1855,78 @@ def verifica_release(cartella_release: Path,
                         entry.filename, motivo))
     except (zipfile.BadZipFile, OSError) as errore:
         problemi.append("zip non valido: %s" % errore)
+    return problemi
+
+
+def verifica_release_linux(cartella_release: Path,
+                           versione_attesa: str = VERSIONE) -> list:
+    """Gate di release Linux x86_64: version.json valido con sezione
+    linux-x86_64 coerente con la versione attesa (URL pubblici del tar.gz),
+    tar presente con dimensione e SHA-256 uguali, contenuto esattamente i 12
+    FILE_ATTESI_LINUX regolari, senza duplicati/directory, permessi 755 per
+    ESEGUIBILI_LINUX e 644 per gli altri. Lista vuota = release coerente."""
+    cartella = Path(cartella_release)
+    problemi = []
+    json_versione = cartella / "version.json"
+    nome_tar = "TRILogos_%s_linux_x86_64.tar.gz" % versione_attesa
+    archivio_tar = cartella / nome_tar
+    if not json_versione.exists():
+        problemi.append("version.json assente")
+        return problemi
+    try:
+        info = analizza_versione(json_versione.read_text(encoding="utf-8"))
+    except (OSError, ErroreVersioneNonValida) as errore:
+        problemi.append("version.json non valido: %s" % errore)
+        return problemi
+    if info.versione != versione_attesa:
+        problemi.append("versione %s diversa da %s" % (
+            info.versione, versione_attesa))
+    linux = info.linux
+    if linux is None:
+        problemi.append("sezione linux-x86_64 assente")
+        return problemi
+    if linux.pacchetto != url_pacchetto_primario_linux(versione_attesa):
+        problemi.append("URL pacchetto linux diverso da quello pubblico atteso")
+    if linux.pacchetto_riserva != url_pacchetto_riserva_linux(versione_attesa):
+        problemi.append(
+            "URL pacchetto_riserva linux diverso da quello atteso")
+    if not archivio_tar.exists():
+        problemi.append("%s assente" % nome_tar)
+        return problemi
+    try:
+        dimensione = archivio_tar.stat().st_size
+        sha = _sha256_file(archivio_tar)
+    except OSError as errore:
+        problemi.append("%s non leggibile: %s" % (nome_tar, errore))
+        return problemi
+    if dimensione != linux.dimensione:
+        problemi.append("dimensione tar %d diversa da %d" % (
+            dimensione, linux.dimensione))
+    if sha != linux.sha256:
+        problemi.append("sha256 tar diverso da version.json")
+    try:
+        with tarfile.open(archivio_tar, "r:gz") as archivio:
+            membri = archivio.getmembers()
+            nomi = [membro.name for membro in membri]
+            if len(nomi) != len(set(nomi)):
+                problemi.append("tar con membri duplicati")
+            if any(membro.isdir() for membro in membri):
+                problemi.append("tar contiene directory")
+            if set(nomi) != set(FILE_ATTESI_LINUX):
+                problemi.append("contenuto tar diverso dai file attesi")
+            visti = set()
+            for membro in membri:
+                motivo = entry_tar_valida(membro, FILE_ATTESI_LINUX, visti=visti)
+                if motivo:
+                    problemi.append("membro tar non valido: %s (%s)" % (
+                        membro.name, motivo))
+                    continue
+                atteso = (0o755 if membro.name in ESEGUIBILI_LINUX else 0o644)
+                modo = stat.S_IMODE(membro.mode)
+                if modo != atteso:
+                    problemi.append(
+                        "permessi tar non validi per %s: %o invece di %o" % (
+                            membro.name, modo, atteso))
+    except (tarfile.TarError, OSError, EOFError) as errore:
+        problemi.append("tar non valido: %s" % errore)
     return problemi
