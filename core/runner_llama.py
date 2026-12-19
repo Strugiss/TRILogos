@@ -324,9 +324,17 @@ def avvia(piano, percorso_modello: str, porta: int = None,
                              cache_reuse, mmproj)
     percorso_log = os.path.join(_cartella_log(), f"llama-server-{int(porta)}.log")
     try:
-        log_file = open(percorso_log, "w", encoding="utf-8")
+        # append (D-LX9): non tronca i log dei turni precedenti; ogni avvio
+        # aggiunge una riga di intestazione con porta e ora locale
+        log_file = open(percorso_log, "a", encoding="utf-8")
     except OSError as errore:
         raise ErroreRunner(f"impossibile creare il log '{percorso_log}': {errore}")
+    try:
+        log_file.write("\n=== avvio llama-server porta %d - %s ===\n" % (
+            int(porta), time.strftime("%Y-%m-%d %H:%M:%S")))
+        log_file.flush()
+    except OSError:
+        pass
     try:
         extra = {}
         if os.name != "nt":
