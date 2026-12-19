@@ -26,12 +26,12 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import List, Optional
 
+from . import percorsi
 from .modelli import ModelloOpenAICompat
 
 VARIABILE_DIR = "TRILOGOS_LLAMA_DIR"
 NOME_ESEGUIBILE = "llama-server.exe" if os.name == "nt" else "llama-server"
-CARTELLA_LOCALE = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "llama.cpp")
+CARTELLA_LOCALE = os.path.join(percorsi.cartella_programma(), "llama.cpp")
 PORTA_DEFAULT = 8080
 TIMEOUT_AVVIO = 180
 TIMEOUT_STOP = 10

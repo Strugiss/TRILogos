@@ -14,6 +14,7 @@ usata dalla GUI; qui il verificatore del cross-check è B."""
 import sys, os, argparse, json, inspect
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from core import percorsi
 from core.modelli import crea_modello
 from core.canale import Canale
 from core.timeline import aggiungi_sessione
@@ -34,7 +35,7 @@ def main():
         # Config letta PRIMA dei modelli: i timeout di rete (config.json → rete)
         # arrivano ai modelli per parametro esplicito (il core non legge la config).
         try:
-            _cfg = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json"), encoding="utf-8"))
+            _cfg = json.load(open(percorsi.percorso_dati("config.json"), encoding="utf-8"))
             _turni_default = _cfg.get("canale", {}).get("max_turni_dibattito", 3)
             _soglia_default = _cfg.get("canale", {}).get("soglia_convergenza", 0.9)
             _cap_default = _cfg.get("canale", {}).get("max_chiamate", 40)

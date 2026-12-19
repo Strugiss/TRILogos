@@ -6,7 +6,9 @@ file manca o è corrotto). Migrazione una tantum dai vecchi campi di config.json
 Nessun dato esce dal PC."""
 import json, os, tempfile
 
-PERCORSO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "stato.json")
+from . import percorsi
+
+PERCORSO = percorsi.percorso_dati("stato.json")
 CHIAVI_MIGRATE = ("primo_flusso_ok", "byok_splash")
 
 

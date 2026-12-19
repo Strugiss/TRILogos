@@ -4,7 +4,9 @@
 stesso schema auditabile del laboratorio."""
 import json, os, datetime, re
 
-TIMELINE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "timeline.json")
+from . import percorsi
+
+TIMELINE = percorsi.percorso_dati("timeline.json")
 
 # Author di default NEUTRO (A10a): nessun dato personale nel distribuito.
 # Chi vuole firmare la propria timeline lo configura in config.json → timeline.author.

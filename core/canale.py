@@ -7,7 +7,9 @@
 Con modello_c=None (o uguale a B) il flusso resta a DUE voci, invariato."""
 import json, datetime, os, re, threading
 
-SESSIONI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sessioni")
+from . import percorsi
+
+SESSIONI = percorsi.percorso_dati("sessioni")
 TESTO_EXT = {".txt", ".md", ".csv", ".py", ".json", ".log", ".tex", ".html", ".yml", ".yaml", ".ini"}
 IMMAGINE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 MAX_CARATTERI_ALLEGATO = 20000

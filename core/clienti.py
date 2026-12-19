@@ -8,7 +8,9 @@ try:
 except ImportError:
     raise ImportError("Manca la libreria 'requests': installala con: pip install requests")
 
-REGISTRO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "clienti.json")
+from . import percorsi
+
+REGISTRO = percorsi.percorso_dati("clienti.json")
 CONFIG_OPENCODE = os.path.join(os.path.expanduser("~"), ".config", "opencode", "opencode.jsonc")
 
 # ---- clienti locali: metadati per stato installazione (splash) ----

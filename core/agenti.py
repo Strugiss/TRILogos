@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 
 from . import decisione
 from . import perimetro
+from . import percorsi
 from .canale import VINCOLI_REGISTRO
 from .modelli import _estrai_json
 
@@ -329,7 +330,7 @@ def _config_decision(cfg):
     (decision spenti) senza mai sollevare."""
     if isinstance(cfg, dict) and isinstance(cfg.get("decision"), dict):
         return cfg["decision"]
-    percorso = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.json")
+    percorso = percorsi.percorso_dati("config.json")
     try:
         with open(percorso, encoding="utf-8") as f:
             dati = json.load(f)
