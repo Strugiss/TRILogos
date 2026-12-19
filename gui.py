@@ -5,19 +5,27 @@ cross-check automatico (verificatore bambino) con verdetto finale.
 Layout TRIVOICE: barra SUPERVISORE (84px) + riga 4 riquadri (420px:
 pulsanti 200 + LLM1/LLM2/LLM3 325×3) + risposta univoca (284px).
 Selettore lingua (7 lingue) per interfaccia e risposte dei modelli."""
-import sys, os, json, threading, queue, traceback, time, socket, webbrowser
+import sys, os, json, threading, queue, traceback, time, socket, webbrowser, datetime
+from pathlib import Path
 from urllib.parse import urlparse
 import tkinter as tk
-from tkinter import ttk
-sys.stdout.reconfigure(encoding="utf-8")
+from tkinter import ttk, messagebox
+# Portable windowed (console=False): sys.stdout/sys.stderr possono essere None
+# (PA-19, pattern 2.0.1): la riconfigurazione va protetta o l'exe non parte.
+if sys.stdout is not None:
+    sys.stdout.reconfigure(encoding="utf-8")
+if sys.stderr is not None:
+    sys.stderr.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".opencode", "shared", "LabGUI"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "LabGUI"))
 def _carica_env():
-    """Carica TRILogos/.env (formato KEY=VALUE, commenti #) in os.environ se non gia' presenti.
-    MAI salva chiavi: legge e basta. Serve per attivare i client cloud (BYOK)."""
-    import os as _os
-    percorso = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), ".env")
+    """Carica .env (formato KEY=VALUE, commenti #) in os.environ se non gia' presenti.
+    MAI salva chiavi: legge e basta. Serve per attivare i client cloud (BYOK).
+    Percorso da core.percorsi: da sorgente la radice del progetto, nel portable
+    dati\\.env accanto all'exe (PA-5)."""
+    from core import percorsi
+    percorso = percorsi.percorso_dati(".env")
     try:
         with open(percorso, encoding="utf-8") as f:
             for riga in f:
@@ -53,6 +61,16 @@ try:
     from core.canale import Canale
     from core import stato as _stato
     from core import perimetro
+    from core import percorsi
+    from core import aggiornamenti as _agg
+    from core.aggiornamenti import (
+        AggiornamentoAnnullato, EsitoControllo, STATO_AGGIORNATO,
+        STATO_DISPONIBILE, STATO_LOCALE_PIU_RECENTE, STATO_ERRORE_RETE,
+        STATO_FILE_NON_VALIDO, controlla_aggiornamenti, scarica_aggiornamento,
+        estrai_pacchetto, prepara_script_aggiornamento,
+        avvia_script_aggiornamento, leggi_esito_aggiornamento, pulisci_residui,
+        in_eseguibile, formatta_dimensione, nome_backup, FILE_ATTESI,
+        CARTELLA_AGGIORNAMENTI, NOME_SCRIPT, NOME_ESITO, NOME_LOG)
     from core.modelli import crea_modello, modello_da_voce as _modello_da_voce_core, TIMEOUT_RETE
     from core import motore as _motore
     from core import downloader as _downloader
@@ -171,7 +189,7 @@ def _discendenti(widget):
 LINGUE = ["Italiano", "English", "Français", "Español", "Deutsch", "Português", "中文"]
 _MAPPA_LINGUE = dict(zip(LINGUE, ["it", "en", "fr", "es", "de", "pt", "zh"]))
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+BASE = percorsi.cartella_dati()
 
 
 def _avviso_avvio(messaggio):
@@ -216,7 +234,10 @@ def _carica_json(percorso):
         return None
 
 
-CONFIG = _carica_json(os.path.join(BASE, "config.json"))
+# percorsi.percorso_dati (non un join diretto): nel portable semina il
+# config.json dal template accanto all'exe se manca (PA-4); da sorgente e'
+# il config storico.
+CONFIG = _carica_json(percorsi.percorso_dati("config.json"))
 if CONFIG is None:
     CONFIG = _config_predefinita()
     _avviso_avvio("config.json non leggibile: uso i valori predefiniti. Controlla il file.")
@@ -835,6 +856,506 @@ _MOTORE_TESTI = {
 }
 for _lingua_testi in TESTI:
     TESTI[_lingua_testi].update(_MOTORE_TESTI.get(_lingua_testi, _MOTORE_TESTI["en"]))
+
+# PA-15: stringhe del blocco aggiornamenti (stesse chiavi agg_* nelle 7
+# lingue). Fusione in TESTI con doppio passaggio: prima l'italiano (fallback
+# per chiave), poi la lingua attiva sovrascrive. URL, hash, date, percorsi e
+# nomi file non si traducono. Nessun testo nuovo hardcoded nei widget.
+_AGG_TESTI = {
+    "it": {
+        "agg_pulsante": "⬆ Aggiornamenti…",
+        "agg_titolo": "TRILogos — Aggiornamenti",
+        "agg_versione": "Versione installata: {v}",
+        "agg_controlla": "Controlla aggiornamenti",
+        "agg_privacy": "Il controllo contatta n47lab.altervista.org e github.com solo quando premi il pulsante. Nessun dato personale viene inviato.",
+        "agg_chiudi": "✖ Chiudi",
+        "agg_annulla": "Annulla",
+        "agg_controllo_in_corso": "Controllo aggiornamenti in corso…",
+        "agg_stato_aggiornato": "TRILogos è aggiornato (versione {v}).",
+        "agg_stato_disponibile": "Nuova versione disponibile: {v} (attuale {locale}).",
+        "agg_stato_locale_piu_recente": "La versione installata ({locale}) è più recente di quella pubblicata ({remota}).",
+        "agg_stato_errore_rete": "Controllo non riuscito: server non raggiungibili. {dettaglio}",
+        "agg_stato_file_non_valido": "File di versione non valido. {dettaglio}",
+        "agg_dettaglio_titolo": "Aggiornamento disponibile",
+        "agg_dettaglio": "Nuova versione: {nuova} (attuale: {locale})\nData: {data}\nDimensione: {dimensione} ({byte} byte)\nNote:\n{note}",
+        "agg_impronta": "SHA-256 del pacchetto:",
+        "agg_rete_avviso": "Premendo «Scarica» TRILogos contatta {url} (o la riserva {riserva}) e scarica solo il pacchetto dell'aggiornamento. Nessun dato personale viene inviato.",
+        "agg_scarica": "Scarica",
+        "agg_progresso_titolo": "Download aggiornamento",
+        "agg_progresso_attesa": "Connessione…",
+        "agg_progresso_riserva": "Server primario non riuscito: provo la riserva…",
+        "agg_progresso_estrazione": "Verifica ed estrazione in corso…",
+        "agg_annulla_download": "Annulla download",
+        "agg_annullamento": "Annullamento in corso…",
+        "agg_annullato": "Download annullato.",
+        "agg_errore": "Aggiornamento non riuscito: {errore}",
+        "agg_pronto_titolo": "Aggiornamento pronto",
+        "agg_pronto_testo": "TRILogos {nuova} è pronto in Aggiornamenti\\{versione}\\.\nDimensione e SHA-256 verificati.\n\nPremendo «Riavvia e aggiorna»: TRILogos si chiude, i file attuali vengono salvati in {backup} e sostituiti; la nuova versione parte da sola. I dati in dati\\ non vengono toccati.",
+        "agg_pronto_riavvia": "Riavvia e aggiorna",
+        "agg_pronto_non_applicato": "Aggiornamento pronto ma non applicato.",
+        "agg_pronto_manuale": "Avvio da sorgente: l'applicazione automatica vale solo per il portable (TRILogos.exe). I file verificati sono in:\n{cartella}\n\nChiudi TRILogos, copia questi file in una cartella portable (senza toccare dati\\) e riavvia.",
+        "agg_pronto_apri_cartella": "Apri cartella",
+        "agg_conferma_ferma": "Elaborazione o server del motore attivi: verranno fermati per applicare l'aggiornamento. Continuare?",
+        "agg_chiusura": "TRILogos si chiude per applicare l'aggiornamento…",
+        "agg_esito_ok": "Aggiornamento a TRILogos {versione} completato.",
+        "agg_esito_rollback": "Aggiornamento non applicato: ripristinata la versione {vecchia} ({codice}).",
+        "agg_esito_errore": "Aggiornamento non applicato e ripristino incompleto ({codice}). I file di backup sono in Aggiornamenti\\.",
+        "agg_esito_codice_attesa_timeout": "TRILogos non si è chiuso entro il tempo previsto",
+        "agg_esito_codice_staging_incompleta": "file del pacchetto mancanti nella cartella di staging",
+        "agg_esito_codice_backup_fallito": "backup dei file attuali non riuscito",
+        "agg_esito_codice_copia_fallita": "copia dei nuovi file non riuscita",
+        "agg_esito_codice_verifica_fallita": "verifica dei file copiati non riuscita",
+        "agg_esito_codice_rollback_fallito": "ripristino dei file non riuscito",
+        "agg_err_versione_campo": "File di versione non valido: campo «{campo}» — {motivo}.",
+        "agg_err_versione_json": "File di versione non valido: JSON non leggibile ({dettaglio}).",
+        "agg_err_versione_grande": "File di versione non valido: troppo grande ({dettaglio}).",
+        "agg_err_rete": "Server non raggiungibili: {dettaglio}",
+        "agg_err_rete_riga": "Tentativo fallito: {dettaglio}",
+        "agg_err_download": "Download non riuscito: {dettaglio}",
+        "agg_err_hash": "SHA-256 del pacchetto non valido: il file scaricato non corrisponde a quello dichiarato.",
+        "agg_err_dimensione": "Dimensione del pacchetto non corrispondente: {dettaglio}.",
+        "agg_err_spazio": "Spazio su disco insufficiente: {dettaglio}.",
+        "agg_err_estrazione": "Pacchetto di aggiornamento non valido: {dettaglio}.",
+        "agg_err_scrittura": "Impossibile scrivere i file: {dettaglio}.",
+        "agg_err_avvio_script": "Impossibile avviare lo script di aggiornamento: {dettaglio}.",
+        "agg_err_nome_ammesso": "Pacchetto non valido: nome di file non ammesso ({dettaglio}).",
+        "agg_err_directory": "Pacchetto non valido: directory non ammessa nel pacchetto ({dettaglio}).",
+        "agg_err_link": "Pacchetto non valido: collegamento simbolico rifiutato ({dettaglio}).",
+        "agg_err_cifrata": "Pacchetto non valido: voce cifrata rifiutata ({dettaglio}).",
+        "agg_err_file_grande": "Pacchetto non valido: file troppo grande ({dettaglio}).",
+        "agg_err_duplicato": "Pacchetto non valido: voce duplicata ({dettaglio}).",
+        "agg_err_incompleto": "Pacchetto incompleto: mancano {dettaglio}.",
+        "agg_err_url": "URL non consentito",
+        "agg_err_formato": "formato non valido",
+        "agg_err_mancante": "campo mancante",
+        "agg_err_tipo": "tipo non valido",
+        "agg_err_fuori_limite": "fuori dai limiti",
+        "agg_err_data": "data non valida",
+    },
+    "en": {
+        "agg_pulsante": "⬆ Updates…",
+        "agg_titolo": "TRILogos — Updates",
+        "agg_versione": "Installed version: {v}",
+        "agg_controlla": "Check for updates",
+        "agg_privacy": "The check contacts n47lab.altervista.org and github.com only when you press the button. No personal data is sent.",
+        "agg_chiudi": "✖ Close",
+        "agg_annulla": "Cancel",
+        "agg_controllo_in_corso": "Checking for updates…",
+        "agg_stato_aggiornato": "TRILogos is up to date (version {v}).",
+        "agg_stato_disponibile": "New version available: {v} (current {locale}).",
+        "agg_stato_locale_piu_recente": "The installed version ({locale}) is newer than the published one ({remota}).",
+        "agg_stato_errore_rete": "Check failed: servers unreachable. {dettaglio}",
+        "agg_stato_file_non_valido": "Invalid version file. {dettaglio}",
+        "agg_dettaglio_titolo": "Update available",
+        "agg_dettaglio": "New version: {nuova} (current: {locale})\nDate: {data}\nSize: {dimensione} ({byte} bytes)\nNotes:\n{note}",
+        "agg_impronta": "Package SHA-256:",
+        "agg_rete_avviso": "Pressing «Download», TRILogos contacts {url} (or the fallback {riserva}) and downloads only the update package. No personal data is sent.",
+        "agg_scarica": "Download",
+        "agg_progresso_titolo": "Update download",
+        "agg_progresso_attesa": "Connecting…",
+        "agg_progresso_riserva": "Primary server failed: trying the fallback…",
+        "agg_progresso_estrazione": "Verifying and extracting…",
+        "agg_annulla_download": "Cancel download",
+        "agg_annullamento": "Cancelling…",
+        "agg_annullato": "Download cancelled.",
+        "agg_errore": "Update failed: {errore}",
+        "agg_pronto_titolo": "Update ready",
+        "agg_pronto_testo": "TRILogos {nuova} is ready in Aggiornamenti\\{versione}\\.\nSize and SHA-256 verified.\n\nPressing «Restart and update»: TRILogos closes, the current files are saved in {backup} and replaced; the new version starts by itself. Data in dati\\ is not touched.",
+        "agg_pronto_riavvia": "Restart and update",
+        "agg_pronto_non_applicato": "Update ready but not applied.",
+        "agg_pronto_manuale": "Running from source: automatic application works only for the portable (TRILogos.exe). Verified files are in:\n{cartella}\n\nClose TRILogos, copy these files into a portable folder (without touching dati\\) and restart.",
+        "agg_pronto_apri_cartella": "Open folder",
+        "agg_conferma_ferma": "Processing or engine server active: they will be stopped to apply the update. Continue?",
+        "agg_chiusura": "TRILogos is closing to apply the update…",
+        "agg_esito_ok": "Update to TRILogos {versione} completed.",
+        "agg_esito_rollback": "Update not applied: version {vecchia} restored ({codice}).",
+        "agg_esito_errore": "Update not applied and restore incomplete ({codice}). Backup files are in Aggiornamenti\\.",
+        "agg_esito_codice_attesa_timeout": "TRILogos did not close in time",
+        "agg_esito_codice_staging_incompleta": "package files missing in the staging folder",
+        "agg_esito_codice_backup_fallito": "backup of the current files failed",
+        "agg_esito_codice_copia_fallita": "copy of the new files failed",
+        "agg_esito_codice_verifica_fallita": "verification of the copied files failed",
+        "agg_esito_codice_rollback_fallito": "restore of the files failed",
+        "agg_err_versione_campo": "Invalid version file: field «{campo}» — {motivo}.",
+        "agg_err_versione_json": "Invalid version file: unreadable JSON ({dettaglio}).",
+        "agg_err_versione_grande": "Invalid version file: too large ({dettaglio}).",
+        "agg_err_rete": "Servers unreachable: {dettaglio}",
+        "agg_err_rete_riga": "Attempt failed: {dettaglio}",
+        "agg_err_download": "Download failed: {dettaglio}",
+        "agg_err_hash": "Invalid package SHA-256: the downloaded file does not match the declared one.",
+        "agg_err_dimensione": "Package size mismatch: {dettaglio}.",
+        "agg_err_spazio": "Not enough disk space: {dettaglio}.",
+        "agg_err_estrazione": "Invalid update package: {dettaglio}.",
+        "agg_err_scrittura": "Cannot write files: {dettaglio}.",
+        "agg_err_avvio_script": "Cannot start the update script: {dettaglio}.",
+        "agg_err_nome_ammesso": "Invalid package: file name not allowed ({dettaglio}).",
+        "agg_err_directory": "Invalid package: directory not allowed in the package ({dettaglio}).",
+        "agg_err_link": "Invalid package: symbolic link rejected ({dettaglio}).",
+        "agg_err_cifrata": "Invalid package: encrypted entry rejected ({dettaglio}).",
+        "agg_err_file_grande": "Invalid package: file too large ({dettaglio}).",
+        "agg_err_duplicato": "Invalid package: duplicate entry ({dettaglio}).",
+        "agg_err_incompleto": "Incomplete package: missing {dettaglio}.",
+        "agg_err_url": "URL not allowed",
+        "agg_err_formato": "invalid format",
+        "agg_err_mancante": "missing field",
+        "agg_err_tipo": "invalid type",
+        "agg_err_fuori_limite": "out of range",
+        "agg_err_data": "invalid date",
+    },
+    "fr": {
+        "agg_pulsante": "⬆ Mises à jour…",
+        "agg_titolo": "TRILogos — Mises à jour",
+        "agg_versione": "Version installée : {v}",
+        "agg_controlla": "Rechercher des mises à jour",
+        "agg_privacy": "La vérification contacte n47lab.altervista.org et github.com uniquement lorsque vous appuyez sur le bouton. Aucune donnée personnelle n'est envoyée.",
+        "agg_chiudi": "✖ Fermer",
+        "agg_annulla": "Annuler",
+        "agg_controllo_in_corso": "Recherche de mises à jour…",
+        "agg_stato_aggiornato": "TRILogos est à jour (version {v}).",
+        "agg_stato_disponibile": "Nouvelle version disponible : {v} (actuelle {locale}).",
+        "agg_stato_locale_piu_recente": "La version installée ({locale}) est plus récente que celle publiée ({remota}).",
+        "agg_stato_errore_rete": "Échec de la vérification : serveurs injoignables. {dettaglio}",
+        "agg_stato_file_non_valido": "Fichier de version non valide. {dettaglio}",
+        "agg_dettaglio_titolo": "Mise à jour disponible",
+        "agg_dettaglio": "Nouvelle version : {nuova} (actuelle : {locale})\nDate : {data}\nTaille : {dimensione} ({byte} octets)\nNotes :\n{note}",
+        "agg_impronta": "SHA-256 du paquet :",
+        "agg_rete_avviso": "En appuyant sur « Télécharger », TRILogos contacte {url} (ou le secours {riserva}) et télécharge uniquement le paquet de mise à jour. Aucune donnée personnelle n'est envoyée.",
+        "agg_scarica": "Télécharger",
+        "agg_progresso_titolo": "Téléchargement de la mise à jour",
+        "agg_progresso_attesa": "Connexion…",
+        "agg_progresso_riserva": "Serveur principal en échec : essai du secours…",
+        "agg_progresso_estrazione": "Vérification et extraction en cours…",
+        "agg_annulla_download": "Annuler le téléchargement",
+        "agg_annullamento": "Annulation en cours…",
+        "agg_annullato": "Téléchargement annulé.",
+        "agg_errore": "Mise à jour échouée : {errore}",
+        "agg_pronto_titolo": "Mise à jour prête",
+        "agg_pronto_testo": "TRILogos {nuova} est prêt dans Aggiornamenti\\{versione}\\.\nTaille et SHA-256 vérifiés.\n\nEn appuyant sur « Redémarrer et mettre à jour » : TRILogos se ferme, les fichiers actuels sont enregistrés dans {backup} et remplacés ; la nouvelle version démarre seule. Les données dans dati\\ ne sont pas touchées.",
+        "agg_pronto_riavvia": "Redémarrer et mettre à jour",
+        "agg_pronto_non_applicato": "Mise à jour prête mais non appliquée.",
+        "agg_pronto_manuale": "Lancement depuis les sources : l'application automatique ne vaut que pour le portable (TRILogos.exe). Les fichiers vérifiés sont dans :\n{cartella}\n\nFerme TRILogos, copie ces fichiers dans un dossier portable (sans toucher à dati\\) et redémarre.",
+        "agg_pronto_apri_cartella": "Ouvrir le dossier",
+        "agg_conferma_ferma": "Traitement ou serveur du moteur actif : ils seront arrêtés pour appliquer la mise à jour. Continuer ?",
+        "agg_chiusura": "TRILogos se ferme pour appliquer la mise à jour…",
+        "agg_esito_ok": "Mise à jour vers TRILogos {versione} terminée.",
+        "agg_esito_rollback": "Mise à jour non appliquée : version {vecchia} restaurée ({codice}).",
+        "agg_esito_errore": "Mise à jour non appliquée et restauration incomplète ({codice}). Les fichiers de sauvegarde sont dans Aggiornamenti\\.",
+        "agg_esito_codice_attesa_timeout": "TRILogos ne s'est pas fermé à temps",
+        "agg_esito_codice_staging_incompleta": "fichiers du paquet manquants dans le dossier temporaire",
+        "agg_esito_codice_backup_fallito": "sauvegarde des fichiers actuels échouée",
+        "agg_esito_codice_copia_fallita": "copie des nouveaux fichiers échouée",
+        "agg_esito_codice_verifica_fallita": "vérification des fichiers copiés échouée",
+        "agg_esito_codice_rollback_fallito": "restauration des fichiers échouée",
+        "agg_err_versione_campo": "Fichier de version non valide : champ «{campo}» — {motivo}.",
+        "agg_err_versione_json": "Fichier de version non valide : JSON illisible ({dettaglio}).",
+        "agg_err_versione_grande": "Fichier de version non valide : trop volumineux ({dettaglio}).",
+        "agg_err_rete": "Serveurs injoignables : {dettaglio}",
+        "agg_err_rete_riga": "Tentative échoué : {dettaglio}",
+        "agg_err_download": "Téléchargement échoué : {dettaglio}",
+        "agg_err_hash": "SHA-256 du paquet non valide : le fichier téléchargé ne correspond pas à celui déclaré.",
+        "agg_err_dimensione": "Taille du paquet non correspondante : {dettaglio}.",
+        "agg_err_spazio": "Espace disque insuffisant : {dettaglio}.",
+        "agg_err_estrazione": "Paquet de mise à jour non valide : {dettaglio}.",
+        "agg_err_scrittura": "Impossible d'écrire les fichiers : {dettaglio}.",
+        "agg_err_avvio_script": "Impossible de lancer le script de mise à jour : {dettaglio}.",
+        "agg_err_nome_ammesso": "Paquet non valide : nom de fichier non autorisé ({dettaglio}).",
+        "agg_err_directory": "Paquet non valide : dossier non autorisé dans le paquet ({dettaglio}).",
+        "agg_err_link": "Paquet non valide : lien symbolique refusé ({dettaglio}).",
+        "agg_err_cifrata": "Paquet non valide : entrée chiffrée refusée ({dettaglio}).",
+        "agg_err_file_grande": "Paquet non valide : fichier trop volumineux ({dettaglio}).",
+        "agg_err_duplicato": "Paquet non valide : entrée en double ({dettaglio}).",
+        "agg_err_incompleto": "Paquet incomplet : manquent {dettaglio}.",
+        "agg_err_url": "URL non autorisée",
+        "agg_err_formato": "format non valide",
+        "agg_err_mancante": "champ manquant",
+        "agg_err_tipo": "type non valide",
+        "agg_err_fuori_limite": "hors limites",
+        "agg_err_data": "date non valide",
+    },
+    "es": {
+        "agg_pulsante": "⬆ Actualizaciones…",
+        "agg_titolo": "TRILogos — Actualizaciones",
+        "agg_versione": "Versión instalada: {v}",
+        "agg_controlla": "Buscar actualizaciones",
+        "agg_privacy": "La comprobación contacta con n47lab.altervista.org y github.com solo al pulsar el botón. No se envían datos personales.",
+        "agg_chiudi": "✖ Cerrar",
+        "agg_annulla": "Cancelar",
+        "agg_controllo_in_corso": "Buscando actualizaciones…",
+        "agg_stato_aggiornato": "TRILogos está actualizado (versión {v}).",
+        "agg_stato_disponibile": "Nueva versión disponible: {v} (actual {locale}).",
+        "agg_stato_locale_piu_recente": "La versión instalada ({locale}) es más reciente que la publicada ({remota}).",
+        "agg_stato_errore_rete": "Comprobación fallida: servidores inaccesibles. {dettaglio}",
+        "agg_stato_file_non_valido": "Archivo de versión no válido. {dettaglio}",
+        "agg_dettaglio_titolo": "Actualización disponible",
+        "agg_dettaglio": "Nueva versión: {nuova} (actual: {locale})\nFecha: {data}\nTamaño: {dimensione} ({byte} bytes)\nNotas:\n{note}",
+        "agg_impronta": "SHA-256 del paquete:",
+        "agg_rete_avviso": "Al pulsar «Descargar», TRILogos contacta con {url} (o la reserva {riserva}) y descarga solo el paquete de la actualización. No se envían datos personales.",
+        "agg_scarica": "Descargar",
+        "agg_progresso_titolo": "Descarga de la actualización",
+        "agg_progresso_attesa": "Conectando…",
+        "agg_progresso_riserva": "Servidor principal fallido: pruebo la reserva…",
+        "agg_progresso_estrazione": "Verificando y extrayendo…",
+        "agg_annulla_download": "Cancelar descarga",
+        "agg_annullamento": "Cancelando…",
+        "agg_annullato": "Descarga cancelada.",
+        "agg_errore": "Actualización fallida: {errore}",
+        "agg_pronto_titolo": "Actualización lista",
+        "agg_pronto_testo": "TRILogos {nuova} está listo en Aggiornamenti\\{versione}\\.\nTamaño y SHA-256 verificados.\n\nAl pulsar «Reiniciar y actualizar»: TRILogos se cierra, los archivos actuales se guardan en {backup} y se sustituyen; la nueva versión arranca sola. Los datos en dati\\ no se tocan.",
+        "agg_pronto_riavvia": "Reiniciar y actualizar",
+        "agg_pronto_non_applicato": "Actualización lista pero no aplicada.",
+        "agg_pronto_manuale": "Ejecución desde código fuente: la aplicación automática solo vale para el portable (TRILogos.exe). Los archivos verificados están en:\n{cartella}\n\nCierra TRILogos, copia estos archivos en una carpeta portable (sin tocar dati\\) y reinicia.",
+        "agg_pronto_apri_cartella": "Abrir carpeta",
+        "agg_conferma_ferma": "Procesamiento o servidor del motor activos: se detendrán para aplicar la actualización. ¿Continuar?",
+        "agg_chiusura": "TRILogos se cierra para aplicar la actualización…",
+        "agg_esito_ok": "Actualización a TRILogos {versione} completada.",
+        "agg_esito_rollback": "Actualización no aplicada: restaurada la versión {vecchia} ({codice}).",
+        "agg_esito_errore": "Actualización no aplicada y restauración incompleta ({codice}). Los archivos de copia están en Aggiornamenti\\.",
+        "agg_esito_codice_attesa_timeout": "TRILogos no se cerró a tiempo",
+        "agg_esito_codice_staging_incompleta": "faltan archivos del paquete en la carpeta de preparación",
+        "agg_esito_codice_backup_fallito": "copia de seguridad de los archivos actuales fallida",
+        "agg_esito_codice_copia_fallita": "copia de los nuevos archivos fallida",
+        "agg_esito_codice_verifica_fallita": "verificación de los archivos copiados fallida",
+        "agg_esito_codice_rollback_fallito": "restauración de los archivos fallida",
+        "agg_err_versione_campo": "Archivo de versión no válido: campo «{campo}» — {motivo}.",
+        "agg_err_versione_json": "Archivo de versión no válido: JSON ilegible ({dettaglio}).",
+        "agg_err_versione_grande": "Archivo de versión no válido: demasiado grande ({dettaglio}).",
+        "agg_err_rete": "Servidores inaccesibles: {dettaglio}",
+        "agg_err_rete_riga": "Intento fallido: {dettaglio}",
+        "agg_err_download": "Descarga fallida: {dettaglio}",
+        "agg_err_hash": "SHA-256 del paquete no válido: el archivo descargado no coincide con el declarado.",
+        "agg_err_dimensione": "Tamaño del paquete no coincidente: {dettaglio}.",
+        "agg_err_spazio": "Espacio en disco insuficiente: {dettaglio}.",
+        "agg_err_estrazione": "Paquete de actualización no válido: {dettaglio}.",
+        "agg_err_scrittura": "No se pueden escribir los archivos: {dettaglio}.",
+        "agg_err_avvio_script": "No se puede iniciar el script de actualización: {dettaglio}.",
+        "agg_err_nome_ammesso": "Paquete no válido: nombre de archivo no permitido ({dettaglio}).",
+        "agg_err_directory": "Paquete no válido: directorio no permitido en el paquete ({dettaglio}).",
+        "agg_err_link": "Paquete no válido: enlace simbólico rechazado ({dettaglio}).",
+        "agg_err_cifrata": "Paquete no válido: entrada cifrada rechazada ({dettaglio}).",
+        "agg_err_file_grande": "Paquete no válido: archivo demasiado grande ({dettaglio}).",
+        "agg_err_duplicato": "Paquete no válido: entrada duplicada ({dettaglio}).",
+        "agg_err_incompleto": "Paquete incompleto: faltan {dettaglio}.",
+        "agg_err_url": "URL no permitida",
+        "agg_err_formato": "formato no válido",
+        "agg_err_mancante": "campo faltante",
+        "agg_err_tipo": "tipo no válido",
+        "agg_err_fuori_limite": "fuera de límites",
+        "agg_err_data": "fecha no válida",
+    },
+    "de": {
+        "agg_pulsante": "⬆ Aktualisierungen…",
+        "agg_titolo": "TRILogos — Aktualisierungen",
+        "agg_versione": "Installierte Version: {v}",
+        "agg_controlla": "Nach Aktualisierungen suchen",
+        "agg_privacy": "Die Prüfung kontaktiert n47lab.altervista.org und github.com nur, wenn Sie die Schaltfläche drücken. Es werden keine persönlichen Daten gesendet.",
+        "agg_chiudi": "✖ Schließen",
+        "agg_annulla": "Abbrechen",
+        "agg_controllo_in_corso": "Suche nach Aktualisierungen…",
+        "agg_stato_aggiornato": "TRILogos ist aktuell (Version {v}).",
+        "agg_stato_disponibile": "Neue Version verfügbar: {v} (aktuell {locale}).",
+        "agg_stato_locale_piu_recente": "Die installierte Version ({locale}) ist neuer als die veröffentlichte ({remota}).",
+        "agg_stato_errore_rete": "Prüfung fehlgeschlagen: Server nicht erreichbar. {dettaglio}",
+        "agg_stato_file_non_valido": "Ungültige Versionsdatei. {dettaglio}",
+        "agg_dettaglio_titolo": "Aktualisierung verfügbar",
+        "agg_dettaglio": "Neue Version: {nuova} (aktuell: {locale})\nDatum: {data}\nGröße: {dimensione} ({byte} Bytes)\nHinweise:\n{note}",
+        "agg_impronta": "SHA-256 des Pakets:",
+        "agg_rete_avviso": "Beim Drücken von «Herunterladen» kontaktiert TRILogos {url} (oder die Reserve {riserva}) und lädt nur das Aktualisierungspaket herunter. Es werden keine persönlichen Daten gesendet.",
+        "agg_scarica": "Herunterladen",
+        "agg_progresso_titolo": "Download der Aktualisierung",
+        "agg_progresso_attesa": "Verbinde…",
+        "agg_progresso_riserva": "Primärer Server fehlgeschlagen: versuche die Reserve…",
+        "agg_progresso_estrazione": "Prüfung und Extraktion läuft…",
+        "agg_annulla_download": "Download abbrechen",
+        "agg_annullamento": "Abbruch läuft…",
+        "agg_annullato": "Download abgebrochen.",
+        "agg_errore": "Aktualisierung fehlgeschlagen: {errore}",
+        "agg_pronto_titolo": "Aktualisierung bereit",
+        "agg_pronto_testo": "TRILogos {nuova} ist bereit in Aggiornamenti\\{versione}\\.\nGröße und SHA-256 geprüft.\n\nBeim Drücken von «Neu starten und aktualisieren»: TRILogos schließt, die aktuellen Dateien werden in {backup} gespeichert und ersetzt; die neue Version startet von selbst. Die Daten in dati\\ werden nicht berührt.",
+        "agg_pronto_riavvia": "Neu starten und aktualisieren",
+        "agg_pronto_non_applicato": "Aktualisierung bereit, aber nicht angewendet.",
+        "agg_pronto_manuale": "Start aus dem Quellcode: die automatische Anwendung gilt nur für das Portable (TRILogos.exe). Die geprüften Dateien sind in:\n{cartella}\n\nSchließen Sie TRILogos, kopieren Sie diese Dateien in einen Portable-Ordner (ohne dati\\ zu berühren) und starten Sie neu.",
+        "agg_pronto_apri_cartella": "Ordner öffnen",
+        "agg_conferma_ferma": "Verarbeitung oder Motor-Server aktiv: sie werden gestoppt, um die Aktualisierung anzuwenden. Fortfahren?",
+        "agg_chiusura": "TRILogos schließt, um die Aktualisierung anzuwenden…",
+        "agg_esito_ok": "Aktualisierung auf TRILogos {versione} abgeschlossen.",
+        "agg_esito_rollback": "Aktualisierung nicht angewendet: Version {vecchia} wiederhergestellt ({codice}).",
+        "agg_esito_errore": "Aktualisierung nicht angewendet und Wiederherstellung unvollständig ({codice}). Die Sicherungsdateien sind in Aggiornamenti\\.",
+        "agg_esito_codice_attesa_timeout": "TRILogos wurde nicht rechtzeitig geschlossen",
+        "agg_esito_codice_staging_incompleta": "Paketdateien fehlen im Staging-Ordner",
+        "agg_esito_codice_backup_fallito": "Sicherung der aktuellen Dateien fehlgeschlagen",
+        "agg_esito_codice_copia_fallita": "Kopieren der neuen Dateien fehlgeschlagen",
+        "agg_esito_codice_verifica_fallita": "Prüfung der kopierten Dateien fehlgeschlagen",
+        "agg_esito_codice_rollback_fallito": "Wiederherstellung der Dateien fehlgeschlagen",
+        "agg_err_versione_campo": "Ungültige Versionsdatei: Feld «{campo}» — {motivo}.",
+        "agg_err_versione_json": "Ungültige Versionsdatei: JSON nicht lesbar ({dettaglio}).",
+        "agg_err_versione_grande": "Ungültige Versionsdatei: zu groß ({dettaglio}).",
+        "agg_err_rete": "Server nicht erreichbar: {dettaglio}",
+        "agg_err_rete_riga": "Versuch fehlgeschlagen: {dettaglio}",
+        "agg_err_download": "Download fehlgeschlagen: {dettaglio}",
+        "agg_err_hash": "Ungültige SHA-256 des Pakets: die heruntergeladene Datei stimmt nicht mit der angegebenen überein.",
+        "agg_err_dimensione": "Größe des Pakets stimmt nicht überein: {dettaglio}.",
+        "agg_err_spazio": "Nicht genügend Speicherplatz: {dettaglio}.",
+        "agg_err_estrazione": "Ungültiges Aktualisierungspaket: {dettaglio}.",
+        "agg_err_scrittura": "Dateien können nicht geschrieben werden: {dettaglio}.",
+        "agg_err_avvio_script": "Das Aktualisierungsskript kann nicht gestartet werden: {dettaglio}.",
+        "agg_err_nome_ammesso": "Ungültiges Paket: Dateiname nicht erlaubt ({dettaglio}).",
+        "agg_err_directory": "Ungültiges Paket: Verzeichnis im Paket nicht erlaubt ({dettaglio}).",
+        "agg_err_link": "Ungültiges Paket: symbolischer Link abgelehnt ({dettaglio}).",
+        "agg_err_cifrata": "Ungültiges Paket: verschlüsselter Eintrag abgelehnt ({dettaglio}).",
+        "agg_err_file_grande": "Ungültiges Paket: Datei zu groß ({dettaglio}).",
+        "agg_err_duplicato": "Ungültiges Paket: doppelter Eintrag ({dettaglio}).",
+        "agg_err_incompleto": "Unvollständiges Paket: fehlen {dettaglio}.",
+        "agg_err_url": "URL nicht erlaubt",
+        "agg_err_formato": "ungültiges Format",
+        "agg_err_mancante": "Feld fehlt",
+        "agg_err_tipo": "ungültiger Typ",
+        "agg_err_fuori_limite": "außerhalb der Grenzen",
+        "agg_err_data": "ungültiges Datum",
+    },
+    "pt": {
+        "agg_pulsante": "⬆ Atualizações…",
+        "agg_titolo": "TRILogos — Atualizações",
+        "agg_versione": "Versão instalada: {v}",
+        "agg_controlla": "Procurar atualizações",
+        "agg_privacy": "A verificação contacta n47lab.altervista.org e github.com apenas quando pressiona o botão. Nenhum dado pessoal é enviado.",
+        "agg_chiudi": "✖ Fechar",
+        "agg_annulla": "Cancelar",
+        "agg_controllo_in_corso": "A procurar atualizações…",
+        "agg_stato_aggiornato": "TRILogos está atualizado (versão {v}).",
+        "agg_stato_disponibile": "Nova versão disponível: {v} (atual {locale}).",
+        "agg_stato_locale_piu_recente": "A versão instalada ({locale}) é mais recente do que a publicada ({remota}).",
+        "agg_stato_errore_rete": "Verificação falhou: servidores inacessíveis. {dettaglio}",
+        "agg_stato_file_non_valido": "Ficheiro de versão inválido. {dettaglio}",
+        "agg_dettaglio_titolo": "Atualização disponível",
+        "agg_dettaglio": "Nova versão: {nuova} (atual: {locale})\nData: {data}\nTamanho: {dimensione} ({byte} bytes)\nNotas:\n{note}",
+        "agg_impronta": "SHA-256 do pacote:",
+        "agg_rete_avviso": "Ao pressionar «Transferir», o TRILogos contacta {url} (ou a reserva {riserva}) e transfere apenas o pacote da atualização. Nenhum dado pessoal é enviado.",
+        "agg_scarica": "Transferir",
+        "agg_progresso_titolo": "Transferência da atualização",
+        "agg_progresso_attesa": "A ligar…",
+        "agg_progresso_riserva": "Servidor principal falhou: tento a reserva…",
+        "agg_progresso_estrazione": "A verificar e extrair…",
+        "agg_annulla_download": "Cancelar transferência",
+        "agg_annullamento": "A cancelar…",
+        "agg_annullato": "Transferência cancelada.",
+        "agg_errore": "Atualização falhou: {errore}",
+        "agg_pronto_titolo": "Atualização pronta",
+        "agg_pronto_testo": "TRILogos {nuova} está pronto em Aggiornamenti\\{versione}\\.\nTamanho e SHA-256 verificados.\n\nAo pressionar «Reiniciar e atualizar»: o TRILogos fecha, os ficheiros atuais são guardados em {backup} e substituídos; a nova versão arranca sozinha. Os dados em dati\\ não são tocados.",
+        "agg_pronto_riavvia": "Reiniciar e atualizar",
+        "agg_pronto_non_applicato": "Atualização pronta mas não aplicada.",
+        "agg_pronto_manuale": "Arranque a partir do código-fonte: a aplicação automática só vale para o portable (TRILogos.exe). Os ficheiros verificados estão em:\n{cartella}\n\nFecha o TRILogos, copia estes ficheiros para uma pasta portable (sem tocar em dati\\) e reinicia.",
+        "agg_pronto_apri_cartella": "Abrir pasta",
+        "agg_conferma_ferma": "Processamento ou servidor do motor ativos: serão parados para aplicar a atualização. Continuar?",
+        "agg_chiusura": "O TRILogos está a fechar para aplicar a atualização…",
+        "agg_esito_ok": "Atualização para TRILogos {versione} concluída.",
+        "agg_esito_rollback": "Atualização não aplicada: versão {vecchia} reposta ({codice}).",
+        "agg_esito_errore": "Atualização não aplicada e reposição incompleta ({codice}). Os ficheiros de cópia estão em Aggiornamenti\\.",
+        "agg_esito_codice_attesa_timeout": "O TRILogos não fechou a tempo",
+        "agg_esito_codice_staging_incompleta": "faltam ficheiros do pacote na pasta de preparação",
+        "agg_esito_codice_backup_fallito": "cópia de segurança dos ficheiros atuais falhou",
+        "agg_esito_codice_copia_fallita": "cópia dos novos ficheiros falhou",
+        "agg_esito_codice_verifica_fallita": "verificação dos ficheiros copiados falhou",
+        "agg_esito_codice_rollback_fallito": "reposição dos ficheiros falhou",
+        "agg_err_versione_campo": "Ficheiro de versão inválido: campo «{campo}» — {motivo}.",
+        "agg_err_versione_json": "Ficheiro de versão inválido: JSON ilegível ({dettaglio}).",
+        "agg_err_versione_grande": "Ficheiro de versão inválido: demasiado grande ({dettaglio}).",
+        "agg_err_rete": "Servidores inacessíveis: {dettaglio}",
+        "agg_err_rete_riga": "Tentativa falhada: {dettaglio}",
+        "agg_err_download": "Transferência falhada: {dettaglio}",
+        "agg_err_hash": "SHA-256 do pacote inválido: o ficheiro transferido não corresponde ao declarado.",
+        "agg_err_dimensione": "Tamanho do pacote não correspondente: {dettaglio}.",
+        "agg_err_spazio": "Espaço em disco insuficiente: {dettaglio}.",
+        "agg_err_estrazione": "Pacote de atualização inválido: {dettaglio}.",
+        "agg_err_scrittura": "Impossível escrever os ficheiros: {dettaglio}.",
+        "agg_err_avvio_script": "Impossível iniciar o script de atualização: {dettaglio}.",
+        "agg_err_nome_ammesso": "Pacote inválido: nome de ficheiro não permitido ({dettaglio}).",
+        "agg_err_directory": "Pacote inválido: diretório não permitido no pacote ({dettaglio}).",
+        "agg_err_link": "Pacote inválido: ligação simbólica rejeitada ({dettaglio}).",
+        "agg_err_cifrata": "Pacote inválido: entrada cifrada rejeitada ({dettaglio}).",
+        "agg_err_file_grande": "Pacote inválido: ficheiro demasiado grande ({dettaglio}).",
+        "agg_err_duplicato": "Pacote inválido: entrada duplicada ({dettaglio}).",
+        "agg_err_incompleto": "Pacote incompleto: faltam {dettaglio}.",
+        "agg_err_url": "URL não permitido",
+        "agg_err_formato": "formato inválido",
+        "agg_err_mancante": "campo ausente",
+        "agg_err_tipo": "tipo inválido",
+        "agg_err_fuori_limite": "fora dos limites",
+        "agg_err_data": "data inválida",
+    },
+    "zh": {
+        "agg_pulsante": "⬆ 更新…",
+        "agg_titolo": "TRILogos — 更新",
+        "agg_versione": "已安装版本：{v}",
+        "agg_controlla": "检查更新",
+        "agg_privacy": "仅在按下按钮时联系 n47lab.altervista.org 和 github.com。不会发送任何个人数据。",
+        "agg_chiudi": "✖ 关闭",
+        "agg_annulla": "取消",
+        "agg_controllo_in_corso": "正在检查更新…",
+        "agg_stato_aggiornato": "TRILogos 已是最新（版本 {v}）。",
+        "agg_stato_disponibile": "有新版本可用：{v}（当前 {locale}）。",
+        "agg_stato_locale_piu_recente": "已安装版本（{locale}）比已发布版本（{remota}）更新。",
+        "agg_stato_errore_rete": "检查失败：服务器不可达。{dettaglio}",
+        "agg_stato_file_non_valido": "版本文件无效。{dettaglio}",
+        "agg_dettaglio_titolo": "有可用更新",
+        "agg_dettaglio": "新版本：{nuova}（当前：{locale}）\n日期：{data}\n大小：{dimensione}（{byte} 字节）\n说明：\n{note}",
+        "agg_impronta": "软件包 SHA-256：",
+        "agg_rete_avviso": "按下“下载”时 TRILogos 联系 {url}（或备用地址 {riserva}）并仅下载更新包。不会发送任何个人数据。",
+        "agg_scarica": "下载",
+        "agg_progresso_titolo": "下载更新",
+        "agg_progresso_attesa": "正在连接…",
+        "agg_progresso_riserva": "主服务器失败：尝试备用服务器…",
+        "agg_progresso_estrazione": "正在校验并解压…",
+        "agg_annulla_download": "取消下载",
+        "agg_annullamento": "正在取消…",
+        "agg_annullato": "下载已取消。",
+        "agg_errore": "更新失败：{errore}",
+        "agg_pronto_titolo": "更新已就绪",
+        "agg_pronto_testo": "TRILogos {nuova} 已就绪于 Aggiornamenti\\{versione}\\。\n大小和 SHA-256 已校验。\n\n按下“重启并更新”：TRILogos 关闭，当前文件保存到 {backup} 并被替换；新版本自动启动。dati\\ 中的数据不受影响。",
+        "agg_pronto_riavvia": "重启并更新",
+        "agg_pronto_non_applicato": "更新已就绪但未应用。",
+        "agg_pronto_manuale": "从源码运行：自动应用仅适用于便携版（TRILogos.exe）。已校验的文件位于：\n{cartella}\n\n关闭 TRILogos，将这些文件复制到便携文件夹（不要改动 dati\\）并重启。",
+        "agg_pronto_apri_cartella": "打开文件夹",
+        "agg_conferma_ferma": "处理或引擎服务器正在运行：为应用更新将被停止。继续？",
+        "agg_chiusura": "TRILogos 正在关闭以应用更新…",
+        "agg_esito_ok": "已更新到 TRILogos {versione}。",
+        "agg_esito_rollback": "更新未应用：已恢复版本 {vecchia}（{codice}）。",
+        "agg_esito_errore": "更新未应用且恢复不完整（{codice}）。备份文件位于 Aggiornamenti\\。",
+        "agg_esito_codice_attesa_timeout": "TRILogos 未按时关闭",
+        "agg_esito_codice_staging_incompleta": "暂存文件夹缺少软件包文件",
+        "agg_esito_codice_backup_fallito": "备份当前文件失败",
+        "agg_esito_codice_copia_fallita": "复制新文件失败",
+        "agg_esito_codice_verifica_fallita": "校验已复制文件失败",
+        "agg_esito_codice_rollback_fallito": "恢复文件失败",
+        "agg_err_versione_campo": "版本文件无效：字段“{campo}” — {motivo}。",
+        "agg_err_versione_json": "版本文件无效：JSON 无法读取（{dettaglio}）。",
+        "agg_err_versione_grande": "版本文件无效：过大（{dettaglio}）。",
+        "agg_err_rete": "服务器不可达：{dettaglio}",
+        "agg_err_rete_riga": "尝试失败：{dettaglio}",
+        "agg_err_download": "下载失败：{dettaglio}",
+        "agg_err_hash": "软件包 SHA-256 无效：下载的文件与声明不符。",
+        "agg_err_dimensione": "软件包大小不符：{dettaglio}。",
+        "agg_err_spazio": "磁盘空间不足：{dettaglio}。",
+        "agg_err_estrazione": "更新包无效：{dettaglio}。",
+        "agg_err_scrittura": "无法写入文件：{dettaglio}。",
+        "agg_err_avvio_script": "无法启动更新脚本：{dettaglio}。",
+        "agg_err_nome_ammesso": "软件包无效：不允许的文件名（{dettaglio}）。",
+        "agg_err_directory": "软件包无效：软件包中不允许目录（{dettaglio}）。",
+        "agg_err_link": "软件包无效：拒绝符号链接（{dettaglio}）。",
+        "agg_err_cifrata": "软件包无效：拒绝加密条目（{dettaglio}）。",
+        "agg_err_file_grande": "软件包无效：文件过大（{dettaglio}）。",
+        "agg_err_duplicato": "软件包无效：重复条目（{dettaglio}）。",
+        "agg_err_incompleto": "软件包不完整：缺少 {dettaglio}。",
+        "agg_err_url": "URL 不允许",
+        "agg_err_formato": "格式无效",
+        "agg_err_mancante": "字段缺失",
+        "agg_err_tipo": "类型无效",
+        "agg_err_fuori_limite": "超出范围",
+        "agg_err_data": "日期无效",
+    },
+}
+for _lingua_testi in TESTI:
+    TESTI[_lingua_testi].update(_AGG_TESTI["it"])
+    TESTI[_lingua_testi].update(_AGG_TESTI.get(_lingua_testi, {}))
 
 
 def _timeout_rete():
@@ -2167,6 +2688,72 @@ class FinestraAgenti(tk.Toplevel):
 _TOK_INTERVALLO = 0.5
 
 
+class FinestraAggiornamenti(tk.Toplevel):
+    """Finestra Aggiornamenti (PA-14): versione installata, pulsante di
+    controllo, dichiarazione privacy e stato del controllo. NESSUNA rete
+    all'apertura: solo il click su «Controlla aggiornamenti» contatta il
+    modulo core.aggiornamenti."""
+
+    def __init__(self, master):
+        super().__init__(master)
+        self.app = master
+        self.configure(bg=PALETTE["sfondo"])
+        self.transient(master)
+        self.geometry("620x330")
+        self.minsize(520, 280)
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+        t = TESTI[master.lingua]
+        self.title(t["agg_titolo"])
+        self._lbl_versione = ttk.Label(
+            self, text=t["agg_versione"].format(v=VERSIONE),
+            background=PALETTE["sfondo"], foreground=PALETTE["testo"],
+            font=FONT_B)
+        self._lbl_versione.pack(anchor="w", padx=14, pady=(14, 6))
+        self._btn_controlla = PulsanteRotondo(
+            self, testo=t["agg_controlla"],
+            comando=master._controlla_aggiornamenti)
+        self._btn_controlla.pack(anchor="w", padx=14, pady=4)
+        self._lbl_privacy = ttk.Label(
+            self, text=t["agg_privacy"], wraplength=580, justify="left",
+            background=PALETTE["sfondo"], foreground=PALETTE["secondario"])
+        self._lbl_privacy.pack(anchor="w", fill="x", padx=14, pady=(10, 4))
+        self._lbl_stato = ttk.Label(
+            self, text="", wraplength=580, justify="left",
+            background=PALETTE["sfondo"], foreground=PALETTE["testo"])
+        self._lbl_stato.pack(anchor="w", fill="x", padx=14, pady=(8, 4))
+        barra = tk.Frame(self, bg=PALETTE["sfondo"])
+        barra.pack(side="bottom", fill="x", padx=10, pady=8)
+        self._btn_chiudi = PulsanteRotondo(
+            barra, testo=t["agg_chiudi"], comando=self.destroy)
+        self._btn_chiudi.pack(side="right", padx=4, pady=4)
+
+    def mostra_stato(self, testo):
+        try:
+            self._lbl_stato.configure(text=testo)
+        except tk.TclError:
+            pass
+
+    def abilita_controlla(self, abilitato):
+        try:
+            self._btn_controlla.configure(
+                state="normal" if abilitato else "disabled")
+        except tk.TclError:
+            pass
+
+    def aggiorna_testi(self):
+        """Applica la lingua corrente dell'app alle etichette statiche."""
+        try:
+            t = TESTI[self.app.lingua]
+            self.title(t["agg_titolo"])
+            self._lbl_versione.configure(
+                text=t["agg_versione"].format(v=VERSIONE))
+            self._btn_controlla.configure(text=t["agg_controlla"])
+            self._lbl_privacy.configure(text=t["agg_privacy"])
+            self._btn_chiudi.configure(text=t["agg_chiudi"])
+        except tk.TclError:
+            pass
+
+
 class TrilogoApp(Finestra):
     def __init__(self):
         # Finestra 1200×862: +142px in altezza per la zona C doppia (284px).
@@ -2224,11 +2811,23 @@ class TrilogoApp(Finestra):
         # A13 rev. 17.1: base congelata del totale di sessione Σ (in+out reali
         # catturati a inizio passo; la stima del passo in corso si somma sopra).
         self._tok_sigma_base = 0
+        # Aggiornamenti (PA-14): stato dei dialoghi e del worker. Nessuna rete
+        # all'avvio: le connessioni partono solo dai click nella finestra.
+        self._finestra_agg = None
+        self._win_dettaglio_agg = None
+        self._win_progresso_agg = None
+        self._win_pronto_agg = None
+        self._agg_in_corso = False
+        self._agg_cancel = None
+        self._agg_info = None
+        self._agg_esito_download = None
+        self._agg_staging = None
+        self._agg_esito_id = None
         self._costruisci()
         if _avviso_timeout:
             self.stato(_avviso_timeout)
         try:
-            _percorso_ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icona_trilogos.ico")
+            _percorso_ico = percorsi.resource_path("icona_trilogos.ico")
             self.iconbitmap(bitmap=_percorso_ico)
             self.iconbitmap(default=_percorso_ico)
         except Exception:
@@ -2255,6 +2854,9 @@ class TrilogoApp(Finestra):
         self.after(300, self._avvia_warmup)
         # B2e: primo avvio guidato se il motore interno non ha modelli.
         self.after(800, self._avvio_guidato_se_serve)
+        # Auto-aggiornamento: consumo dell'esito (una volta sola) e pulizia
+        # dei residui all'avvio. Solo disco, nessuna rete (PA-14).
+        self._agg_esito_id = self.after(150, self._controlla_esito_aggiornamento)
 
     def _rileva_clienti_bg(self):
         """Probe dei clienti (rete) FUORI dal thread UI: la finestra è già
@@ -2554,6 +3156,20 @@ class TrilogoApp(Finestra):
         _motore.ferma_tutti()  # B2f: stop pulito dei server motore
         self._chiusa = True
         self.destroy()
+
+    def destroy(self):
+        """Chiusura (anche da X): annulla il download in corso e chiude i
+        dialoghi degli aggiornamenti (worker demoni, nessun processo creato)."""
+        try:
+            if getattr(self, "_agg_cancel", None) is not None:
+                self._agg_cancel.set()
+        except Exception:
+            pass
+        self._chiudi_dialoghi_aggiornamento()
+        try:
+            super().destroy()
+        except tk.TclError:
+            pass
 
     def _inizia_lavoro(self):
         if self._busy:
@@ -2952,6 +3568,13 @@ class TrilogoApp(Finestra):
                     self._metti_placeholder()
                     break
         self.stato(t["pronto"])
+        fin_agg = getattr(self, "_finestra_agg", None)
+        if fin_agg is not None:
+            try:
+                if fin_agg.winfo_exists():
+                    fin_agg.aggiorna_testi()
+            except tk.TclError:
+                pass
 
     # ---- supervisore (barra A) ----
     def _metti_placeholder(self):
@@ -4011,8 +4634,575 @@ class TrilogoApp(Finestra):
         PulsanteRotondo(barra_motore, testo=TESTI[self.lingua]["pul_pulsante"],
                     comando=self._apri_pulizia_hw).pack(side="left", padx=2, pady=4)
         PulsanteRotondo(barra_motore, testo="✖ Chiudi", comando=fin.destroy).pack(side="right", padx=4, pady=4)
+        # Barra aggiornamenti (PA-14): dedicata, un solo pulsante a sinistra;
+        # le due barre esistenti (D2) non si toccano.
+        barra_aggiornamenti = tk.Frame(fin)
+        barra_aggiornamenti.pack(fill="x", padx=8, pady=(0, 4))
+        PulsanteRotondo(barra_aggiornamenti, testo=TESTI[self.lingua]["agg_pulsante"],
+                        comando=self._apri_aggiornamenti).pack(side="left", padx=4, pady=4)
         ttk.Label(fin, text="I modelli dei client compaiono nei menu di LLM1, LLM2 e LLM3. Le chiavi: solo nomi di variabili d'ambiente.",
                   background=PALETTE["sfondo"], foreground=PALETTE["secondario"]).pack(side="bottom", pady=4)
+
+    # ---- Aggiornamenti (PA-14): solo su richiesta, nessuna rete all'avvio ----
+
+    def _agg_finestra(self):
+        """La FinestraAggiornamenti viva, oppure None."""
+        fin = getattr(self, "_finestra_agg", None)
+        if fin is not None:
+            try:
+                if fin.winfo_exists():
+                    return fin
+            except tk.TclError:
+                pass
+        return None
+
+    def _apri_aggiornamenti(self):
+        """Apre (o riporta in primo piano) FinestraAggiornamenti. Nessuna rete."""
+        fin = self._agg_finestra()
+        if fin is not None:
+            fin.lift()
+            return
+        self._finestra_agg = FinestraAggiornamenti(self)
+
+    def _agg_mostra_stato(self, testo):
+        fin = self._agg_finestra()
+        if fin is not None:
+            fin.mostra_stato(testo)
+
+    def _agg_abilita_controlla(self, abilitato):
+        fin = self._agg_finestra()
+        if fin is not None:
+            fin.abilita_controlla(abilitato)
+
+    def _agg_pulisci_finestra(self, attributo):
+        """Distrugge (se viva) la finestra figlia indicata e azzera il campo."""
+        finestra = getattr(self, attributo, None)
+        setattr(self, attributo, None)
+        if finestra is not None:
+            try:
+                if finestra.winfo_exists():
+                    finestra.destroy()
+            except tk.TclError:
+                pass
+
+    def _chiudi_progresso_agg(self):
+        self._agg_pulisci_finestra("_win_progresso_agg")
+
+    def _chiudi_dialoghi_aggiornamento(self):
+        """Chiude tutti i Toplevel del blocco aggiornamenti (chiamata da destroy)."""
+        for attributo in ("_win_dettaglio_agg", "_win_progresso_agg",
+                          "_win_pronto_agg", "_finestra_agg"):
+            self._agg_pulisci_finestra(attributo)
+
+    def _controlla_aggiornamenti(self):
+        """Innesco UNICO del controllo: click su «Controlla aggiornamenti»."""
+        if self._agg_in_corso:
+            return
+        self._agg_in_corso = True
+        self._agg_abilita_controlla(False)
+        self._agg_mostra_stato(TESTI[self.lingua]["agg_controllo_in_corso"])
+        threading.Thread(target=self._worker_controllo_aggiornamenti,
+                         daemon=True).start()
+
+    def _worker_controllo_aggiornamenti(self):
+        """Worker demone: chiama il modulo puro e torna sul thread UI."""
+        try:
+            esito = controlla_aggiornamenti(VERSIONE)
+        except Exception as e:
+            esito = EsitoControllo(STATO_ERRORE_RETE, VERSIONE, messaggio=str(e))
+        self._ui(self._esito_controllo_aggiornamenti, esito)
+
+    def _esito_controllo_aggiornamenti(self, esito):
+        """Gestisce l'esito del controllo sul main thread."""
+        self._agg_in_corso = False
+        self._agg_abilita_controlla(True)
+        t = TESTI[self.lingua]
+        if esito.stato == STATO_AGGIORNATO:
+            self._agg_mostra_stato(t["agg_stato_aggiornato"].format(v=VERSIONE))
+            return
+        if esito.stato == STATO_LOCALE_PIU_RECENTE:
+            remota = esito.info.versione if esito.info is not None else "?"
+            self._agg_mostra_stato(t["agg_stato_locale_piu_recente"].format(
+                locale=VERSIONE, remota=remota))
+            return
+        if esito.stato == STATO_DISPONIBILE and esito.info is not None:
+            self._agg_mostra_stato(t["agg_stato_disponibile"].format(
+                v=esito.info.versione, locale=VERSIONE))
+            if self._agg_finestra() is not None:
+                self._apri_dettaglio_aggiornamento(esito.info)
+            return
+        if esito.stato == STATO_FILE_NON_VALIDO:
+            testo = t["agg_stato_file_non_valido"].format(dettaglio=esito.messaggio)
+        else:
+            testo = t["agg_stato_errore_rete"].format(dettaglio=esito.messaggio)
+        self._agg_mostra_stato(testo)
+        try:
+            messagebox.showwarning(t["agg_titolo"], testo, parent=self)
+        except Exception:
+            pass
+
+    def _testo_errore_agg(self, errore):
+        """Traduce un'eccezione del modulo aggiornamenti nella lingua attiva
+        (chiave agg_err_*), con ripiego sul messaggio italiano del modulo."""
+        t = TESTI[self.lingua]
+        codice = getattr(errore, "codice", "") or ""
+        modello = t.get(codice)
+        if modello:
+            campi = {"dettaglio": getattr(errore, "dettaglio", "") or str(errore),
+                     "errore": str(errore)}
+            motivo = getattr(errore, "motivo", "") or ""
+            if motivo:
+                campi["motivo"] = t.get("agg_err_" + motivo, motivo)
+            campo = getattr(errore, "campo", "") or ""
+            if campo:
+                campi["campo"] = campo
+            try:
+                return modello.format(**campi)
+            except (KeyError, IndexError, ValueError):
+                pass
+        return getattr(errore, "messaggio_it", None) or str(errore)
+
+    def _apri_dettaglio_aggiornamento(self, info):
+        """Dialogo dettagli: versione, data, note, SHA-256 completa e URL.
+        «Annulla» e' il default (focus, Esc, X); nessun download senza click
+        su «Scarica»."""
+        self._agg_pulisci_finestra("_win_dettaglio_agg")
+        t = TESTI[self.lingua]
+        win = tk.Toplevel(self)
+        self._win_dettaglio_agg = win
+        win.title(t["agg_dettaglio_titolo"])
+        win.geometry("640x520")
+        win.configure(bg=PALETTE["sfondo"])
+        win.transient(self)
+        try:
+            win.grab_set()
+        except tk.TclError:
+            pass
+
+        def annulla():
+            self._agg_pulisci_finestra("_win_dettaglio_agg")
+
+        win.protocol("WM_DELETE_WINDOW", annulla)
+        win.bind("<Escape>", lambda e: annulla())
+
+        barra = tk.Frame(win, bg=PALETTE["sfondo"])
+        barra.pack(side="bottom", fill="x", padx=8, pady=(4, 6))
+        self._btn_annulla_agg = PulsanteRotondo(
+            barra, testo=t["agg_annulla"], comando=annulla)
+        self._btn_annulla_agg.pack(side="left", padx=4, pady=4)
+        self._btn_scarica_agg = PulsanteRotondo(
+            barra, testo=t["agg_scarica"],
+            comando=lambda i=info: self._scarica_da_dettaglio(i))
+        self._btn_scarica_agg.pack(side="right", padx=4, pady=4)
+
+        testo_dettaglio = t["agg_dettaglio"].format(
+            nuova=info.versione, locale=VERSIONE, data=info.data,
+            dimensione=formatta_dimensione(info.dimensione),
+            byte=info.dimensione, note=info.note)
+        self._txt_dettaglio_agg = tk.Text(
+            win, height=8, bg=PALETTE["campo"], fg=PALETTE["testo"],
+            font=("Consolas", 9), relief="flat", wrap="word", padx=8, pady=6)
+        self._txt_dettaglio_agg.insert("1.0", testo_dettaglio)
+        self._txt_dettaglio_agg.configure(state="disabled")
+        self._txt_dettaglio_agg.pack(fill="both", expand=True, padx=10,
+                                     pady=(10, 4))
+
+        tk.Label(win, text=t["agg_impronta"], bg=PALETTE["sfondo"],
+                 fg=PALETTE["secondario"], font=("Segoe UI", 9)).pack(
+            anchor="w", padx=10)
+        self._txt_sha_agg = tk.Text(
+            win, height=3, bg=PALETTE["campo"], fg=PALETTE["testo"],
+            font=("Consolas", 9), relief="flat", wrap="char", padx=8, pady=4)
+        self._txt_sha_agg.insert("1.0", info.sha256)
+        self._txt_sha_agg.configure(state="disabled")
+        self._txt_sha_agg.pack(fill="x", padx=10, pady=(0, 4))
+
+        self._lbl_rete_agg = ttk.Label(
+            win, text=t["agg_rete_avviso"].format(
+                url=info.pacchetto, riserva=info.pacchetto_riserva),
+            wraplength=600, justify="left", background=PALETTE["sfondo"],
+            foreground=PALETTE["secondario"])
+        self._lbl_rete_agg.pack(anchor="w", fill="x", padx=10, pady=(4, 4))
+        try:
+            win.focus_set()
+            self._btn_annulla_agg.focus_set()
+        except tk.TclError:
+            pass
+        return win
+
+    def _scarica_da_dettaglio(self, info):
+        self._agg_pulisci_finestra("_win_dettaglio_agg")
+        self._avvia_download_aggiornamento(info)
+
+    def _avvia_download_aggiornamento(self, info):
+        """Apre il dialogo di progresso e avvia il download nel worker demone."""
+        if self._agg_in_corso:
+            return
+        self._agg_in_corso = True
+        self._agg_abilita_controlla(False)
+        self._agg_cancel = threading.Event()
+        self._agg_info = info
+        self._agg_pulisci_finestra("_win_progresso_agg")
+        t = TESTI[self.lingua]
+        win = tk.Toplevel(self)
+        self._win_progresso_agg = win
+        win.title(t["agg_progresso_titolo"])
+        win.geometry("520x210")
+        win.configure(bg=PALETTE["sfondo"])
+        win.transient(self)
+        try:
+            win.grab_set()
+        except tk.TclError:
+            pass
+        win.protocol("WM_DELETE_WINDOW", self._annulla_download_aggiornamento)
+        win.bind("<Escape>", lambda e: self._annulla_download_aggiornamento())
+
+        self._lbl_progresso_agg = ttk.Label(
+            win, text=t["agg_progresso_attesa"],
+            background=PALETTE["sfondo"], foreground=PALETTE["testo"])
+        self._lbl_progresso_agg.pack(anchor="w", padx=12, pady=(12, 4))
+        self._barra_progresso_agg = ttk.Progressbar(
+            win, orient="horizontal", mode="determinate",
+            maximum=max(1, int(info.dimensione)), value=0)
+        self._barra_progresso_agg.pack(fill="x", padx=12, pady=4)
+        self._btn_annulla_download_agg = PulsanteRotondo(
+            win, testo=t["agg_annulla_download"],
+            comando=self._annulla_download_aggiornamento)
+        self._btn_annulla_download_agg.pack(anchor="e", padx=12, pady=8)
+
+        cancel = self._agg_cancel
+        threading.Thread(target=self._worker_download_aggiornamento,
+                         args=(info, cancel), daemon=True).start()
+
+    def _worker_download_aggiornamento(self, info, cancel):
+        """Worker demone: download verificato, estrazione, eventi via _ui."""
+        try:
+            cartella = _agg.cartella_aggiornamenti()
+
+            def progress(fatto, totale):
+                self._ui(self._agg_progresso, fatto, totale)
+
+            def on_sorgente(indice, url):
+                self._ui(self._agg_sorgente, indice, url)
+
+            esito = scarica_aggiornamento(
+                info, cartella, progress=progress, cancel=cancel,
+                on_sorgente=on_sorgente)
+            self._ui(self._agg_estrazione)
+            staging = estrai_pacchetto(esito.percorso, cartella / info.versione)
+            self._ui(self._agg_pronto, info, esito, staging)
+        except AggiornamentoAnnullato:
+            self._ui(self._agg_annullato)
+        except Exception as e:
+            self._ui(self._agg_errore, e)
+
+    def _agg_sorgente(self, indice, url):
+        if getattr(self, "_win_progresso_agg", None) is None:
+            return
+        t = TESTI[self.lingua]
+        try:
+            if indice == 1:
+                self._lbl_progresso_agg.configure(
+                    text=t["agg_progresso_riserva"])
+                self._barra_progresso_agg.configure(value=0)
+            elif indice == 0:
+                self._lbl_progresso_agg.configure(
+                    text=t["agg_progresso_attesa"])
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _agg_progresso(self, fatto, totale):
+        if getattr(self, "_win_progresso_agg", None) is None:
+            return
+        try:
+            self._lbl_progresso_agg.configure(
+                text=f"{formatta_dimensione(fatto)} / "
+                     f"{formatta_dimensione(totale)}")
+            self._barra_progresso_agg.configure(
+                maximum=max(1, int(totale)), value=min(int(fatto), int(totale)))
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _agg_estrazione(self):
+        if getattr(self, "_win_progresso_agg", None) is None:
+            return
+        try:
+            self._lbl_progresso_agg.configure(
+                text=TESTI[self.lingua]["agg_progresso_estrazione"])
+            self._barra_progresso_agg.configure(
+                value=self._barra_progresso_agg.cget("maximum"))
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _agg_pronto(self, info, esito_download, staging):
+        self._chiudi_progresso_agg()
+        self._agg_cancel = None
+        self._agg_in_corso = False
+        self._agg_abilita_controlla(True)
+        self._agg_staging = staging
+        self._agg_esito_download = esito_download
+        self._apri_pronto_aggiornamento(info, esito_download, staging)
+
+    def _agg_annullato(self):
+        self._chiudi_progresso_agg()
+        self._agg_cancel = None
+        self._agg_in_corso = False
+        self._agg_abilita_controlla(True)
+        self._agg_mostra_stato(TESTI[self.lingua]["agg_annullato"])
+
+    def _agg_errore(self, errore):
+        self._chiudi_progresso_agg()
+        self._agg_cancel = None
+        self._agg_in_corso = False
+        self._agg_abilita_controlla(True)
+        try:
+            pulisci_residui(_agg.cartella_aggiornamenti(), VERSIONE)
+        except Exception:
+            pass
+        t = TESTI[self.lingua]
+        testo = t["agg_errore"].format(errore=self._testo_errore_agg(errore))
+        self._agg_mostra_stato(testo)
+        try:
+            messagebox.showerror(t["agg_titolo"], testo, parent=self)
+        except Exception:
+            pass
+
+    def _annulla_download_aggiornamento(self):
+        """«Annulla download»: imposta l'evento di annullamento del worker."""
+        cancel = getattr(self, "_agg_cancel", None)
+        if cancel is not None:
+            cancel.set()
+        if getattr(self, "_win_progresso_agg", None) is not None:
+            try:
+                self._lbl_progresso_agg.configure(
+                    text=TESTI[self.lingua]["agg_annullamento"])
+            except (tk.TclError, AttributeError):
+                pass
+
+    def _apri_pronto_aggiornamento(self, info, esito_download, staging):
+        """Dialogo «Aggiornamento pronto»: nel portable (in_eseguibile e
+        Windows) «Annulla» / «Riavvia e aggiorna»; da sorgente istruzioni
+        guidate con «Apri cartella» / «Chiudi»."""
+        self._agg_pulisci_finestra("_win_pronto_agg")
+        t = TESTI[self.lingua]
+        portable = in_eseguibile() and os.name == "nt"
+        win = tk.Toplevel(self)
+        self._win_pronto_agg = win
+        win.title(t["agg_pronto_titolo"])
+        win.configure(bg=PALETTE["sfondo"])
+        win.transient(self)
+        try:
+            win.grab_set()
+        except tk.TclError:
+            pass
+        barra = tk.Frame(win, bg=PALETTE["sfondo"])
+        barra.pack(side="bottom", fill="x", padx=8, pady=(4, 6))
+        if portable:
+            win.geometry("640x400")
+
+            def annulla():
+                self._agg_pulisci_finestra("_win_pronto_agg")
+                self._agg_mostra_stato(t["agg_pronto_non_applicato"])
+
+            win.protocol("WM_DELETE_WINDOW", annulla)
+            win.bind("<Escape>", lambda e: annulla())
+            self._btn_annulla_pronto_agg = PulsanteRotondo(
+                barra, testo=t["agg_annulla"], comando=annulla)
+            self._btn_annulla_pronto_agg.pack(side="left", padx=4, pady=4)
+            self._btn_riavvia_agg = PulsanteRotondo(
+                barra, testo=t["agg_pronto_riavvia"],
+                comando=lambda i=info, e=esito_download, s=staging:
+                    self._applica_aggiornamento(i, e, s))
+            self._btn_riavvia_agg.pack(side="right", padx=4, pady=4)
+            backup_nome = "Aggiornamenti\\" + nome_backup(
+                VERSIONE, datetime.datetime.now())
+            testo = t["agg_pronto_testo"].format(
+                nuova=info.versione, versione=info.versione,
+                backup=backup_nome)
+            self._txt_pronto_agg = tk.Text(
+                win, height=9, bg=PALETTE["campo"], fg=PALETTE["testo"],
+                font=("Segoe UI", 9), relief="flat", wrap="word", padx=8,
+                pady=6)
+            self._txt_pronto_agg.insert("1.0", testo)
+            self._txt_pronto_agg.configure(state="disabled")
+            self._txt_pronto_agg.pack(fill="both", expand=True, padx=10,
+                                      pady=(10, 4))
+            self._lbl_fonte_pronto_agg = ttk.Label(
+                win, text=esito_download.url, wraplength=600, justify="left",
+                background=PALETTE["sfondo"],
+                foreground=PALETTE["secondario"])
+            self._lbl_fonte_pronto_agg.pack(anchor="w", fill="x", padx=10,
+                                            pady=(0, 4))
+            focus = self._btn_annulla_pronto_agg
+        else:
+            win.geometry("640x360")
+
+            def chiudi():
+                self._agg_pulisci_finestra("_win_pronto_agg")
+
+            win.protocol("WM_DELETE_WINDOW", chiudi)
+            win.bind("<Escape>", lambda e: chiudi())
+            self._btn_apri_cartella_agg = PulsanteRotondo(
+                barra, testo=t["agg_pronto_apri_cartella"],
+                comando=lambda s=staging: self._apri_cartella_aggiornamento(s))
+            self._btn_apri_cartella_agg.pack(side="left", padx=4, pady=4)
+            self._btn_chiudi_pronto_agg = PulsanteRotondo(
+                barra, testo=t["agg_chiudi"], comando=chiudi)
+            self._btn_chiudi_pronto_agg.pack(side="right", padx=4, pady=4)
+            testo = t["agg_pronto_manuale"].format(cartella=str(staging))
+            self._txt_pronto_agg = tk.Text(
+                win, height=9, bg=PALETTE["campo"], fg=PALETTE["testo"],
+                font=("Segoe UI", 9), relief="flat", wrap="word", padx=8,
+                pady=6)
+            self._txt_pronto_agg.insert("1.0", testo)
+            self._txt_pronto_agg.configure(state="disabled")
+            self._txt_pronto_agg.pack(fill="both", expand=True, padx=10,
+                                      pady=10)
+            focus = self._btn_chiudi_pronto_agg
+        try:
+            win.focus_set()
+            focus.focus_set()
+        except tk.TclError:
+            pass
+        return win
+
+    def _apri_cartella_aggiornamento(self, cartella):
+        """Apre la cartella di staging nel file manager (avvio da sorgente)."""
+        try:
+            os.startfile(str(cartella))
+            return True
+        except Exception as e:
+            try:
+                messagebox.showerror(TESTI[self.lingua]["agg_titolo"], str(e),
+                                     parent=self)
+            except Exception:
+                pass
+            return False
+
+    def _applica_aggiornamento(self, info, esito_download, staging):
+        """«Riavvia e aggiorna» (solo portable): conferma se busy/motore
+        attivo, verifica lo staging, prepara e avvia lo script .cmd, poi
+        chiude l'app (lo script attende l'uscita di TRILogos.exe)."""
+        t = TESTI[self.lingua]
+        staging = Path(staging)
+        elaborazione = bool(self._busy)
+        try:
+            motore_attivo = bool(_motore.runner_llama.attivo())
+        except Exception:
+            motore_attivo = False
+        if elaborazione or motore_attivo:
+            if not messagebox.askyesno(t["agg_titolo"], t["agg_conferma_ferma"],
+                                       parent=self):
+                return
+        mancanti = [nome for nome in FILE_ATTESI
+                    if not (staging / nome).is_file()]
+        if mancanti:
+            messagebox.showerror(
+                t["agg_titolo"],
+                t["agg_errore"].format(errore=t["agg_err_incompleto"].format(
+                    dettaglio=", ".join(mancanti))),
+                parent=self)
+            return
+        if elaborazione:
+            try:
+                self.canale.annulla_tutto()
+            except Exception:
+                pass
+            self._busy = False
+        try:
+            _motore.ferma_tutti()
+        except Exception:
+            pass
+        cartella = _agg.cartella_aggiornamenti()
+        vecchia = VERSIONE
+        backup = cartella / nome_backup(vecchia, datetime.datetime.now())
+        script = cartella / NOME_SCRIPT
+        esito_path = cartella / NOME_ESITO
+        log_path = cartella / NOME_LOG
+        zip_path = Path(esito_download.percorso)
+        target = percorsi.cartella_programma()
+        ambiente = {
+            "TL_STAGING": str(staging),
+            "TL_TARGET": str(target),
+            "TL_BACKUP": str(backup),
+            "TL_ZIP": str(zip_path),
+            "TL_EXE": str(Path(target) / "TRILogos.exe"),
+            "TL_LOG": str(log_path),
+            "TL_ESITO": str(esito_path),
+            "TL_VERSIONE": info.versione,
+            "TL_VECCHIA": vecchia,
+        }
+        try:
+            prepara_script_aggiornamento(
+                staging, Path(target), backup, zip_path, script,
+                esito_path, log_path)
+            avvia_script_aggiornamento(script, ambiente, Path(target))
+        except Exception as e:
+            try:
+                Path(script).unlink(missing_ok=True)
+            except OSError:
+                pass
+            testo = t["agg_errore"].format(errore=self._testo_errore_agg(e))
+            self._agg_mostra_stato(testo)
+            try:
+                messagebox.showerror(t["agg_titolo"], testo, parent=self)
+            except Exception:
+                pass
+            return
+        self._agg_pulisci_finestra("_win_pronto_agg")
+        self._agg_mostra_stato(t["agg_chiusura"])
+        try:
+            self.stato(t["agg_chiusura"])
+        except Exception:
+            pass
+        self.after(150, self._chiusura)
+
+    def _controlla_esito_aggiornamento(self):
+        """All'avvio: consuma l'esito dell'aggiornamento (una volta sola) e
+        pulisce i residui. Solo disco, nessuna rete; non fa mai cadere l'avvio."""
+        try:
+            cartella = _agg.cartella_aggiornamenti()
+            esito = leggi_esito_aggiornamento(cartella)
+            if esito is not None:
+                self._mostra_esito_aggiornamento(esito)
+        except Exception:
+            pass
+        try:
+            pulisci_residui(_agg.cartella_aggiornamenti(), VERSIONE)
+        except Exception:
+            pass
+
+    def _mostra_esito_aggiornamento(self, esito):
+        """Messaggio localizzato dell'esito (ok / rollback / errore) e stato."""
+        t = TESTI[self.lingua]
+        tipo = esito.get("esito")
+        codice_grezzo = esito.get("errore") or ""
+        codice = t.get("agg_esito_codice_" + codice_grezzo, codice_grezzo)
+        titolo = t["agg_titolo"]
+        if tipo == "ok":
+            messaggio = t["agg_esito_ok"].format(
+                versione=esito.get("versione") or VERSIONE)
+            try:
+                messagebox.showinfo(titolo, messaggio, parent=self)
+            except Exception:
+                pass
+        elif tipo == "rollback":
+            messaggio = t["agg_esito_rollback"].format(
+                vecchia=esito.get("da") or VERSIONE, codice=codice)
+            try:
+                messagebox.showwarning(titolo, messaggio, parent=self)
+            except Exception:
+                pass
+        else:
+            messaggio = t["agg_esito_errore"].format(codice=codice)
+            try:
+                messagebox.showerror(titolo, messaggio, parent=self)
+            except Exception:
+                pass
+        try:
+            self.stato(messaggio)
+        except Exception:
+            pass
 
     def _aggiorna_lista_clienti(self, lista):
         lista.configure(state="normal")
