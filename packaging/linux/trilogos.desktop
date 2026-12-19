@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=TRILogos
+Comment=TRILogos — dialogo a tre voci con risposta verificata
+Exec=@EXEC@
+Path=@CARTELLA@
+Icon=@ICONA@
+Terminal=false
+Categories=Utility;Chat;
+StartupNotify=true

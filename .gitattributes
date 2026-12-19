@@ -4,3 +4,8 @@
 *.py text eol=crlf
 *.json text eol=crlf
 *.bat text eol=crlf
+
+# Port Linux: script POSIX, desktop entry e guida Linux restano LF anche su checkout Windows
+*.sh text eol=lf
+packaging/linux/trilogos.desktop text eol=lf
+packaging/linux/LEGGIMI_Linux.txt text eol=lf

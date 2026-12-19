@@ -1,0 +1,139 @@
+TRILogos 3.2.0 — Linux x86_64 (portable)
+==========================================
+
+TRILogos — orchestratore locale a tre voci (A · B · C) con risposta verificata:
+dibattito, sintesi, risposta univoca, cross-check e verdetto (CONFERMATA /
+DA_CORREGGERE / NON_CONCLUSO). Interfaccia in 7 lingue. Licenza MIT.
+
+Questo pacchetto non contiene dati utente, chiavi, sessioni o modelli.
+
+1. AVVIO
+--------
+Estrai il tar in una cartella dell'utente, per esempio:
+    mkdir -p ~/TRILogos-Linux-x86_64
+    tar -xzf TRILogos_3.2.0_linux_x86_64.tar.gz -C ~/TRILogos-Linux-x86_64
+    cd ~/TRILogos-Linux-x86_64
+
+Avvia con:
+    ./avvia_trilogos.sh
+(oppure doppio clic su TRILogos dopo chmod +x TRILogos).
+
+Al primo avvio il bundle onefile impiega qualche secondo in piu' (si estrae
+in /tmp). Nel pacchetto ci sono 12 file piatti: TRILogos (bundle GUI),
+avvia_trilogos.sh, trilogos.desktop, installa_trilogos_desktop.sh,
+LEGGIMI_Linux.txt, README.md, TUTORIAL.md, TUTORIAL_EN.md, CHANGELOG.md,
+LICENSE, icona_trilogos.png, config.json.
+
+Per aggiungere la voce di menu utente (nessun root, nessuna installazione di
+sistema):
+    ./installa_trilogos_desktop.sh
+crea ~/.local/share/applications/trilogos.desktop con percorsi assoluti
+(Exec, Path, Icon). Per toglierla:
+    ./installa_trilogos_desktop.sh --rimuovi
+
+2. REQUISITI
+------------
+Linux x86_64 con glibc >= 2.35 (collaudo: Ubuntu 22.04, Tk 8.6). Per il
+bundle non serve nessun Python di sistema. Per l'avvio da sorgente servono
+python3 con tkinter e requests:
+    sudo apt install python3-tk python3-requests
+(pypdf e' opzionale per l'estrazione del testo dai PDF). Ambiente grafico
+X11 o XWayland. Connessione a Internet solo su richiesta esplicita (modelli,
+aggiornamenti, client cloud configurati): nessuna rete all'avvio.
+
+3. MOTORE INTERNO E CLIENT ESTERNI
+----------------------------------
+I client esterni (Ollama, LM Studio, Jan, OpenAI/Anthropic BYOK, client
+personalizzati) non richiedono backend: basta il loro server locale o la
+chiave configurata.
+
+Il motore interno (llama.cpp) NON e' incluso nel pacchetto: non ci sono
+llama-server ne' modelli GGUF. Su Linux serve un llama-server ufficiale per
+Ubuntu x64 (release github.com/ggml-org/llama.cpp/releases, es. build
+b13024). Mettilo in uno di questi posti:
+  - variabile d'ambiente TRILOGOS_LLAMA_DIR:
+        export TRILOGOS_LLAMA_DIR=$HOME/llama.cpp
+  - nel PATH (comando llama-server);
+  - nella cartella llama.cpp/ accanto a TRILogos
+    (~/TRILogos-Linux-x86_64/llama.cpp/llama-server).
+Le librerie .so devono stare accanto a llama-server: il runner aggiunge la
+cartella dell'eseguibile a LD_LIBRARY_PATH.
+
+I modelli GGUF del motore interno stanno in:
+    ~/.local/share/TRILogos/modelli/
+(o $XDG_DATA_HOME/TRILogos/modelli/) e sono condivisi tra bundle e avvio da
+sorgente: si scaricano dalla finestra guidata del primo avvio o dal catalogo
+modelli. Su Linux non esistono winget ne' PowerShell: valgono le istruzioni
+Linux mostrate dall'app (per Ollama: curl -fsSL https://ollama.com/install.sh | sh).
+
+4. DATI
+-------
+Il bundle usa una cartella dati/ accanto a TRILogos:
+    dati/config.json      (seminato dal template al primo avvio, mai sovrascritto)
+    dati/.env             (chiavi BYOK, solo nomi di variabili o registro locale)
+    dati/clienti.json     (client personalizzati)
+    dati/stato.json
+    dati/timeline.json
+    dati/sessioni/        (sessioni JSON e Markdown)
+    dati/profili_locali.json
+    dati/Aggiornamenti/   (creata solo al bisogno: staging, backup, log)
+Se la cartella del bundle non e' scrivibile (es. /opt) i dati vanno nel
+fallback ~/.local/share/TRILogos/ (o $XDG_DATA_HOME/TRILogos/). La variabile
+TRILOGOS_HOME forza una cartella dati diversa.
+
+Modelli e log del motore restano in ~/.local/share/TRILogos/modelli e
+~/.local/share/TRILogos/log, fuori da dati/ e dall'aggiornamento: il bundle
+non e' "tutto su chiavetta" esattamente come il portable Windows.
+Il pacchetto non contiene dati utente, chiavi o sessioni.
+
+5. AGGIORNAMENTO
+----------------
+Solo su richiesta: Opzioni -> "Aggiornamenti..." -> "Controlla aggiornamenti".
+Nessuna connessione all'avvio. Il controllo legge version.json dal sito
+(https://n47lab.altervista.org/trilogos/version.json) o da GitHub; il
+dettaglio mostra versione, data, note, dimensione, SHA-256 completa e URL.
+Il download (con annullamento) verifica dimensione e SHA-256 e estrae il
+tar.gz con allowlist esatta (12 file, permessi 755 per TRILogos,
+avvia_trilogos.sh, installa_trilogos_desktop.sh; 644 per gli altri).
+
+Nel bundle "Riavvia e aggiorna": TRILogos si chiude, i file attuali vengono
+salvati in dati/Aggiornamenti/backup_<vecchia>_<data>/ e sostituiti, con
+verifica e rollback automatico su errore; il riavvio avviene tramite
+avvia_trilogos.sh e l'esito compare al primo avvio successivo. dati/ e
+~/.local/share/TRILogos non vengono mai toccati.
+
+Da sorgente l'applicazione automatica non e' disponibile: l'app mostra le
+istruzioni guidate e "Apri cartella" (xdg-open).
+
+6. PRIVACY
+----------
+Tutto resta sul PC: prompt, domande, sessioni, timeline, log e chiavi non
+escono mai se non per esplicita richiesta. Le uniche connessioni possibili
+sono: download dei modelli (Hugging Face), controllo/aggiornamento (sole GET
+verso n47lab.altervista.org e github.com, solo dopo il click) e i client
+cloud configurati dall'utente.
+
+7. RISOLUZIONE PROBLEMI
+-----------------------
+- Primo avvio piu' lento: normale per il onefile (estrazione in /tmp).
+- "llama-server non trovato": imposta TRILOGOS_LLAMA_DIR, mettilo nel PATH
+  oppure copia la cartella in llama.cpp/ accanto a TRILogos.
+- config.json perso o illeggibile: riavvia TRILogos (viene riseminato dal
+  template se manca) oppure ripristina il config.json dal template.
+- Permessi eseguibili persi: usa ./avvia_trilogos.sh (fa chmod +x best
+  effort su TRILogos e llama.cpp/llama-server).
+- Icona o voce di menu mancante: esegui ./installa_trilogos_desktop.sh;
+  controlla con: desktop-file-validate ~/.local/share/applications/trilogos.desktop
+- /tmp montato noexec (raro): il bundle onefile non parte; segnalalo.
+- Riavvio dopo aggiornamento: controlla dati/Aggiornamenti/esito_aggiornamento.json
+  e aggiornamento.log.
+
+8. DIFFERENZE DA WINDOWS
+------------------------
+- Niente .exe, niente winget, niente PowerShell: il bundle e' TRILogos senza
+  estensione e gli script sono POSIX sh.
+- Il motore interno si installa dalla release ufficiale Linux di llama.cpp
+  (stesso schema: TRILOGOS_LLAMA_DIR, PATH o llama.cpp/ accanto).
+- La voce di menu e' un file .desktop utente (~/.local/share/applications).
+- Per il resto finestra, Opzioni, 7 lingue, aggiornamenti e flusso a tre
+  voci sono identici.
