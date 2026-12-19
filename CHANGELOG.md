@@ -31,6 +31,15 @@ Registro delle versioni di TRILogos — tutte le modifiche rilevanti.
 - **Finestra Opzioni**: pulsanti distribuiti su due barre dedicate
   (`barra_clienti`, `barra_motore`) così `✖ Chiudi` resta dentro il bordo e
   cliccabile a 720 px (collaudo GUI 19/12/2026, D2).
+- **Contatore tok/s e S con il motore interno**: lo streaming di
+  `ModelloOpenAICompat` chiede l'usage con `stream_options.include_usage`
+  (llama-server restituisce il chunk finale `usage`, letto come
+  `prompt_tokens`/`completion_tokens` o `input_tokens`/`output_tokens`): il
+  contatore di sessione si aggiorna con i token reali. Test offline
+  `Test/test_motore_usage.py` (collaudo GUI 19/12/2026, D5).
+- **Finestra API Key (BYOK)**: il pulsante `✖ Chiudi` è in una barra dedicata
+  impacchettata prima del `Text` con espansione: resta dentro il bordo ed è
+  cliccabile alla sua dimensione (collaudo GUI 19/12/2026, D6).
 
 ### Manutenzione
 - `.gitignore`: `Test/collaudi/` (evidenze di collaudo locali) escluso dal repo.

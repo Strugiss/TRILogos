@@ -589,8 +589,11 @@ class ModelloOpenAICompat(ModelloBase):
         headers = {"Content-Type": "application/json"}
         if self.chiave:
             headers["Authorization"] = f"Bearer {self.chiave}"
+        # D5 (collaudo 3.2.0): il motore interno (llama-server) restituisce
+        # l'usage nel chunk finale solo se richiesto con include_usage.
         corpo = {"model": self.modello, "messages": m,
-                 "temperature": self.temperatura, "stream": True}
+                 "temperature": self.temperatura, "stream": True,
+                 "stream_options": {"include_usage": True}}
         if self.max_tokens:
             corpo["max_tokens"] = self.max_tokens
         r = self._post_stream(self.base_url + "/chat/completions", headers=headers,
@@ -624,8 +627,13 @@ class ModelloOpenAICompat(ModelloBase):
                         self.ultimo_done_reason = scelta[0]["finish_reason"]
                     u = d.get("usage")
                     if u:
-                        self.ultimo_usage = {"in": _int0(u.get("prompt_tokens")),
-                                             "out": _int0(u.get("completion_tokens"))}
+                        # D5: standard OpenAI-compat (prompt/completion) o
+                        # forma alternativa (input/output), come gli altri adapter.
+                        self.ultimo_usage = {
+                            "in": _int0(u.get("prompt_tokens",
+                                              u.get("input_tokens"))),
+                            "out": _int0(u.get("completion_tokens",
+                                               u.get("output_tokens")))}
         finally:
             self._response_attiva = None
         if self._annullato:

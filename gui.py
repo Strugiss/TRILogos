@@ -4156,8 +4156,13 @@ class TrilogoApp(Finestra):
                    relief="flat", padx=8, pady=8, wrap="word")
         txt.insert("1.0", testo)
         txt.configure(state="disabled")
+        # D6 (collaudo 3.2.0): barra dedicata impacchettata PRIMA del Text con
+        # expand: il pulsante "✖ Chiudi" resta dentro il bordo e cliccabile.
+        barra_chiudi = tk.Frame(win, bg=PALETTE["sfondo"])
+        barra_chiudi.pack(side="bottom", fill="x", padx=8, pady=4)
+        PulsanteRotondo(barra_chiudi, testo="✖ Chiudi",
+                        comando=win.destroy).pack(side="right", padx=4, pady=4)
         txt.pack(fill="both", expand=True, padx=8, pady=8)
-        PulsanteRotondo(win, testo="✖ Chiudi", comando=win.destroy).pack(side="right", padx=8, pady=4)
 
     def _op_preset(self, fin, lista, combo_clienti, nome, base, chiave_env, modelli):
         if any(c["nome"] == nome for c in self.clienti):
