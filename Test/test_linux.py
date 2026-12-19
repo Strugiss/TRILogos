@@ -1341,8 +1341,9 @@ def _sandbox_sh(base, con_target_eseguibile=True):
         cartella.mkdir(parents=True, exist_ok=True)
         for nome in FILE_ATTESI_LINUX:
             (cartella / nome).write_bytes((prefisso + nome).encode())
-            if nome in ESEGUIBILI_LINUX:
-                os.chmod(cartella / nome, 0o755)
+            # permessi espliciti indipendenti dall'umask dell'utente (D-LX2)
+            os.chmod(cartella / nome,
+                     0o755 if nome in ESEGUIBILI_LINUX else 0o644)
     return target, staging, backup
 
 
@@ -1781,7 +1782,9 @@ class TestHelperGUI(unittest.TestCase):
         sorgente_rounded = (BASE_DIR / "rounded.py").read_text(
             encoding="utf-8")
         self.assertNotIn('family="Segoe UI"', sorgente_rounded)
-        self.assertIn("font_famiglia", sorgente_rounded)
+        # D-LX1: rounded usa il Font di misura condiviso di labgui
+        self.assertIn("font_misura", sorgente_rounded)
+        self.assertNotIn("tkfont.Font", sorgente_rounded)
 
     def test_rotella_e_nome_file_modello(self):
         mod = _gui()

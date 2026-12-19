@@ -1488,6 +1488,21 @@ class TestGateVerificaRelease(unittest.TestCase):
         release = BASE_DIR / "Release"
         if not (release / "version.json").exists():
             self.skipTest("Release locale non ancora costruita")
+        try:
+            dati = json.loads((release / "version.json").read_text(
+                encoding="utf-8"))
+        except (OSError, ValueError):
+            dati = None
+        versione = dati.get("versione") if isinstance(dati, dict) else None
+        if isinstance(versione, str) and versione:
+            zip_nome = nome_archivio(versione)
+            mancanti = [n for n in (zip_nome, zip_nome + ".sha256")
+                        if not (release / n).is_file()]
+            if mancanti:
+                # Release parziale (es. sync VM con la sola version.json):
+                # il gate reale si esegue solo con la Release completa.
+                self.skipTest("Release locale parziale: mancano " +
+                              ", ".join(mancanti))
         self.assertEqual(verifica_release(release), [])
 
 

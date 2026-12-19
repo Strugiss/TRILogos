@@ -84,8 +84,15 @@ class TestDaSorgente(unittest.TestCase):
                          "clienti.json", "sessioni"):
                 self.assertTrue(_stesso(
                     percorsi.percorso_dati(nome), RADICE / nome), nome)
-            self.assertTrue(_stesso(
-                percorsi.cartella_utente("sessioni"), RADICE / "sessioni"))
+            # cartella_utente da sorgente punta alla radice storica; il test
+            # isola makedirs per non creare 'sessioni/' nel progetto (D-LX5)
+            with unittest.mock.patch(
+                    "core.percorsi.os.makedirs") as makedirs:
+                self.assertTrue(_stesso(
+                    percorsi.cartella_utente("sessioni"),
+                    RADICE / "sessioni"))
+                makedirs.assert_any_call(
+                    os.path.join(str(RADICE), "sessioni"), exist_ok=True)
             # da sorgente NON si semina nulla (il config.json e' quello vero)
             self.assertEqual(
                 percorsi.percorso_dati("config.json"),
