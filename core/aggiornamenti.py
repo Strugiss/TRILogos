@@ -1621,22 +1621,75 @@ def prepara_script_aggiornamento(cartella_staging: Path, destinazione: Path,
     return script_path
 
 
+# D-LX12: il bootloader onefile di PyInstaller lascia nel proprio ambiente
+# variabili che puntano alla _MEI del processo corrente (_PYI_*, _MEIPASS2,
+# LD_LIBRARY_PATH). Lo script di aggiornamento e il bundle rilanciato devono
+# ricevere un ambiente ripulito: dopo la sostituzione la vecchia _MEI non
+# esiste più e il nuovo processo non ripartirebbe.
+_PYI_PREFISSO = "_PYI_"
+_PYI_ESATTE = ("_MEIPASS2",)
+_VAR_LD = "LD_LIBRARY_PATH"
+_VAR_LD_ORIG = "LD_LIBRARY_PATH_ORIG"
+
+
+def _voce_mei(voce: str) -> bool:
+    """Vero se la voce di LD_LIBRARY_PATH punta a una cartella _MEI* creata
+    da PyInstaller (es. /tmp/_MEI00002793DJJblu) o a un suo sottopercorso."""
+    parti = voce.replace("\\", "/").split("/")
+    return any(parte.startswith("_MEI") for parte in parti)
+
+
+def ambiente_rilancio(ambiente: Optional[dict] = None,
+                      base: Optional[dict] = None) -> dict:
+    """Ambiente pulito per lo script di aggiornamento e il riavvio (D-LX12).
+
+    Copia di `base` (default os.environ) più `ambiente`, senza le variabili
+    del bootloader PyInstaller (_PYI_*, _MEIPASS2): il bundle rilanciato dopo
+    la sostituzione non deve ereditare la _MEI del processo corrente ormai
+    cancellata. LD_LIBRARY_PATH torna al valore originale salvato da
+    PyInstaller in LD_LIBRARY_PATH_ORIG (se presente) e comunque ogni voce
+    _MEI* residua viene scartata; se non resta nulla la variabile si omette.
+    Da sorgente e su Windows senza variabili PyInstaller l'ambiente resta
+    quello di sempre."""
+    env = dict(os.environ if base is None else base)
+    if ambiente:
+        env.update(ambiente)
+    for chiave in list(env):
+        nome = chiave.upper()
+        if nome.startswith(_PYI_PREFISSO) or nome in _PYI_ESATTE:
+            env.pop(chiave, None)
+    orig = env.pop(_VAR_LD_ORIG, None)
+    if orig is not None:
+        env[_VAR_LD] = orig
+    if _VAR_LD in env:
+        voci = [voce for voce in env[_VAR_LD].split(":")
+                if voce and not _voce_mei(voce)]
+        if voci:
+            env[_VAR_LD] = ":".join(voci)
+        else:
+            env.pop(_VAR_LD, None)
+    return env
+
+
 def avvia_script_aggiornamento(script_path: Path, ambiente: dict,
                                destinazione: Path,
                                piattaforma: Optional[str] = None
                                ) -> subprocess.Popen:
     """Avvia lo script: cmd.exe /d /c + CREATE_NO_WINDOW su Windows (default
     storico); /bin/sh + start_new_session su Linux x86_64; mai shell=True.
-    Su errore elimina lo script e solleva ErroreAggiornamento."""
+    L'ambiente passa da ambiente_rilancio() (D-LX12: niente variabili del
+    bootloader PyInstaller, LD_LIBRARY_PATH originale). Su errore elimina lo
+    script e solleva ErroreAggiornamento."""
     script_path = Path(script_path)
     piattaforma_eff = (PIATTAFORMA_WINDOWS if piattaforma is None
                        else piattaforma)
+    env_script = ambiente_rilancio(ambiente)
     if piattaforma_eff == PIATTAFORMA_LINUX:
         try:
             return subprocess.Popen(
                 ["/bin/sh", str(script_path)],
                 cwd=str(destinazione),
-                env={**os.environ, **ambiente},
+                env=env_script,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -1663,7 +1716,7 @@ def avvia_script_aggiornamento(script_path: Path, ambiente: dict,
         return subprocess.Popen(
             ["cmd.exe", "/d", "/c", str(script_path)],
             cwd=str(destinazione),
-            env={**os.environ, **ambiente},
+            env=env_script,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

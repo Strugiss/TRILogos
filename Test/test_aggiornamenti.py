@@ -60,6 +60,7 @@ from core.aggiornamenti import (  # noqa: E402
     EsitoControllo,
     EsitoDownload,
     InfoVersione,
+    ambiente_rilancio,
     analizza_versione,
     avvia_script_aggiornamento,
     confronta_versioni,
@@ -1011,6 +1012,98 @@ class TestScriptEResidui(unittest.TestCase):
             "TL_VECCHIA": vecchia,
             "TL_SALTA_ATTESA": "1",
         }
+
+
+    def test_ambiente_rilancio_pulito_da_pyinstaller(self):
+        """D-LX12: l'ambiente per lo script di aggiornamento non propaga le
+        variabili del bootloader PyInstaller e ripristina LD_LIBRARY_PATH."""
+        sporco = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": "/home/prova",
+            "_PYI_APPLICATION_HOME_DIR": "/tmp/_MEI00002793DJJblu",
+            "_PYI_ARCHIVE_FILE": "/home/prova/app/TRILogos",
+            "_PYI_LINUX_PROCESS_NAME": "TRILogos",
+            "_PYI_PARENT_PROCESS_LEVEL": "0",
+            "_PYI_SPLASH_IPC": "1234",
+            "_MEIPASS2": "/tmp/_MEI00002793DJJblu",
+        }
+        # (LD_LIBRARY_PATH, LD_LIBRARY_PATH_ORIG, atteso; None = assente)
+        casi = (
+            ("/tmp/_MEI00002793DJJblu", "/opt/mia/lib", "/opt/mia/lib"),
+            ("/tmp/_MEI00002793DJJblu:/usr/local/lib", "/opt/mia/lib",
+             "/opt/mia/lib"),
+            ("/tmp/_MEI00002793DJJblu:/usr/local/lib", None,
+             "/usr/local/lib"),
+            ("/tmp/_MEI00002793DJJblu", None, None),
+            # PyInstaller puo' salvare in ORIG la _MEI del processo padre:
+            # anche quel valore va filtrato
+            ("/tmp/_MEI00002793DJJblu:/tmp/_MEI0000276emYgnTk",
+             "/tmp/_MEI0000276emYgnTk", None),
+            ("/usr/local/lib:/tmp/_MEI00002793DJJblu", "", None),
+        )
+        for ld, orig, atteso in casi:
+            with self.subTest(ld=ld, orig=orig):
+                base = dict(sporco)
+                base["LD_LIBRARY_PATH"] = ld
+                if orig is not None:
+                    base["LD_LIBRARY_PATH_ORIG"] = orig
+                env = ambiente_rilancio({"TL_STAGING": "x"}, base=base)
+                for chiave in env:
+                    self.assertFalse(chiave.upper().startswith("_PYI_"),
+                                     chiave)
+                self.assertNotIn("_MEIPASS2", env)
+                self.assertNotIn("LD_LIBRARY_PATH_ORIG", env)
+                if atteso is None:
+                    self.assertNotIn("LD_LIBRARY_PATH", env)
+                else:
+                    self.assertEqual(env["LD_LIBRARY_PATH"], atteso)
+                self.assertEqual(env["PATH"], "/usr/bin:/bin")
+                self.assertEqual(env["TL_STAGING"], "x")
+        # da sorgente, senza variabili PyInstaller, l'ambiente resta quello
+        # di sempre (LD_LIBRARY_PATH compreso)
+        pulito = {"PATH": "/usr/bin:/bin",
+                  "LD_LIBRARY_PATH": "/usr/local/lib"}
+        env = ambiente_rilancio({"TL_STAGING": "x"}, base=pulito)
+        self.assertEqual(env["LD_LIBRARY_PATH"], "/usr/local/lib")
+        self.assertEqual(env["PATH"], "/usr/bin:/bin")
+        self.assertEqual(env["TL_STAGING"], "x")
+
+    def test_avvio_script_popen_ambiente_pulito(self):
+        """D-LX12: con os.environ sporco di variabili PyInstaller, l'env
+        passato al Popen dello script e' ripulito."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            piattaforma = None if os.name == "nt" else "linux-x86_64"
+            nome = ("applica_aggiornamento.cmd" if os.name == "nt"
+                    else "applica_aggiornamento.sh")
+            script = base / nome
+            script.write_text("#!/bin/sh\nexit 0\n", encoding="ascii")
+            sporco = {
+                "PATH": "/usr/bin:/bin",
+                "HOME": "/home/prova",
+                "_PYI_APPLICATION_HOME_DIR": "/tmp/_MEI00002793DJJblu",
+                "_PYI_ARCHIVE_FILE": "/home/prova/app/TRILogos",
+                "_PYI_LINUX_PROCESS_NAME": "TRILogos",
+                "_PYI_PARENT_PROCESS_LEVEL": "0",
+                "_MEIPASS2": "/tmp/_MEI00002793DJJblu",
+                "LD_LIBRARY_PATH": "/tmp/_MEI00002793DJJblu:/usr/local/lib",
+                "LD_LIBRARY_PATH_ORIG": "/usr/local/lib",
+            }
+            with unittest.mock.patch.dict(os.environ, sporco, clear=True):
+                with unittest.mock.patch(
+                        "core.aggiornamenti.subprocess.Popen") as popen:
+                    popen.return_value = object()
+                    avvia_script_aggiornamento(
+                        script, {"TL_STAGING": "x"}, base,
+                        piattaforma=piattaforma)
+            env = popen.call_args[1]["env"]
+            for chiave in env:
+                self.assertFalse(chiave.upper().startswith("_PYI_"), chiave)
+            self.assertNotIn("_MEIPASS2", env)
+            self.assertNotIn("LD_LIBRARY_PATH_ORIG", env)
+            self.assertEqual(env["LD_LIBRARY_PATH"], "/usr/local/lib")
+            self.assertEqual(env["PATH"], "/usr/bin:/bin")
+            self.assertEqual(env["TL_STAGING"], "x")
 
     def test_prepara_script_ascii_e_avvio(self):
         with tempfile.TemporaryDirectory() as tmp:

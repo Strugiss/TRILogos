@@ -200,6 +200,17 @@ Registro delle versioni di TRILogos — tutte le modifiche rilevanti.
 - **D-LX9**: `core/runner_llama.py` apre il log `llama-server-<porta>.log` in
   append con riga di intestazione di avvio (niente troncamento a ogni avvio).
 
+### Fix del retest Linux (19/12/2026, D-LX12)
+- **D-LX12 (bloccante funzionale)**: `core/aggiornamenti.py` `ambiente_rilancio()`:
+  lo script di aggiornamento (`avvia_script_aggiornamento`) riceve un ambiente
+  ripulito dalle variabili del bootloader PyInstaller (`_PYI_*`, `_MEIPASS2`) e
+  con `LD_LIBRARY_PATH` ripristinato dal valore originale (`LD_LIBRARY_PATH_ORIG`,
+  se presente) senza voci `_MEI*` residue. Il bundle rilanciato da `riavvia()`
+  dopo «Riavvia e aggiorna» non eredita più la `_MEI` cancellata del processo
+  corrente e riparte da solo (prima: `[PYI-…:ERROR] Failed to load Python
+  shared library`, rc 255 silenzioso). Test unitari su ambiente sporco e sul
+  Popen; valido anche per Windows.
+
 ### Manutenzione
 - `.gitignore`: `Test/collaudi/` (evidenze di collaudo locali) escluso dal repo;
   aggiunti `portable/`, `dist_linux/`, `Release/`, `Aggiornamenti/`.
