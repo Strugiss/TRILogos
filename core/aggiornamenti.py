@@ -138,6 +138,7 @@ class EsitoControllo:
     info: Optional[InfoVersione] = None
     sorgente: str = ""
     messaggio: str = ""
+    dettaglio: str = ""
 
 
 @dataclass
@@ -200,9 +201,14 @@ class ErrorePacchetto(ErroreAggiornamento):
 
 # ---- funzioni pure ----
 
-def formatta_dimensione(byte) -> str:
-    """Dimensione leggibile con unità binarie e decimali (punto decimale);
-    valore non valido -> em dash."""
+# Lingue con la virgola come separatore decimale (le altre usano il punto).
+LINGUE_VIRGOLA = ("it", "fr", "es", "de", "pt")
+
+
+def formatta_dimensione(byte, lingua: str = "it") -> str:
+    """Dimensione leggibile con unità binarie e separatore decimale della
+    lingua (virgola: it, fr, es, de, pt; punto: en, zh e altre); valore non
+    valido -> em dash."""
     try:
         n = float(byte)
     except (TypeError, ValueError, OverflowError):
@@ -211,15 +217,16 @@ def formatta_dimensione(byte) -> str:
         return "—"
     if n <= 0:
         return "0 B"
+    separatore = "," if str(lingua or "").lower() in LINGUE_VIRGOLA else "."
     if n < 1024:
         return "%.0f B" % n
     if n < 1024 ** 2:
-        return "%.1f KB" % (n / 1024)
+        return ("%.1f KB" % (n / 1024)).replace(".", separatore)
     if n < 1024 ** 3:
-        return "%.1f MB" % (n / 1024 ** 2)
+        return ("%.1f MB" % (n / 1024 ** 2)).replace(".", separatore)
     if n < 1024 ** 4:
-        return "%.2f GB" % (n / 1024 ** 3)
-    return "%.2f TB" % (n / 1024 ** 4)
+        return ("%.2f GB" % (n / 1024 ** 3)).replace(".", separatore)
+    return ("%.2f TB" % (n / 1024 ** 4)).replace(".", separatore)
 
 
 def confronta_versioni(a: str, b: str) -> int:
@@ -404,6 +411,19 @@ def _chiudi_risposta(risposta) -> None:
             pass
 
 
+_PREFISSO_FILE_NON_VALIDO = "File di versione non valido: "
+
+
+def _motivo_breve_versione(errore: ErroreVersioneNonValida) -> str:
+    """Motivo di un tentativo senza il prefisso «File di versione non
+    valido:»: il messaggio finale del controllo lo aggiunge una sola volta
+    (D1, collaudo portable 3.2.0)."""
+    testo = errore.messaggio_it
+    if testo.startswith(_PREFISSO_FILE_NON_VALIDO):
+        return testo[len(_PREFISSO_FILE_NON_VALIDO):] or errore.dettaglio
+    return errore.dettaglio or testo
+
+
 def leggi_versione(url_primario: str = URL_VERSIONE_PRIMARIO,
                    url_riserva: str = URL_VERSIONE_RISERVA,
                    timeout=TIMEOUT_VERSIONE,
@@ -479,7 +499,8 @@ def leggi_versione(url_primario: str = URL_VERSIONE_PRIMARIO,
             except ErroreVersioneNonValida as errore:
                 contenuto_non_valido = True
                 codice_invalido = errore.codice
-                tentativi.append("%s — %s" % (url, errore))
+                tentativi.append("%s — %s" % (
+                    url, _motivo_breve_versione(errore)))
                 continue
             return info, url
         finally:
@@ -505,10 +526,12 @@ def controlla_aggiornamenti(versione_locale: str = VERSIONE,
             url_primario, url_riserva, timeout=timeout)
     except ErroreRete as errore:
         return EsitoControllo(
-            STATO_ERRORE_RETE, versione_locale, messaggio=str(errore))
+            STATO_ERRORE_RETE, versione_locale, messaggio=str(errore),
+            dettaglio=errore.dettaglio)
     except ErroreVersioneNonValida as errore:
         return EsitoControllo(
-            STATO_FILE_NON_VALIDO, versione_locale, messaggio=str(errore))
+            STATO_FILE_NON_VALIDO, versione_locale, messaggio=str(errore),
+            dettaglio=errore.dettaglio)
     stato = valuta_aggiornamento(versione_locale, info.versione)
     return EsitoControllo(
         stato=stato, versione_locale=versione_locale, info=info,

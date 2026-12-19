@@ -5,6 +5,19 @@ Registro delle versioni di TRILogos — tutte le modifiche rilevanti.
 ## [3.2.0] - 2026-12-19 — chiusura ramo tre-voci (soli fix)
 
 ### Correzioni
+- **Messaggio d'errore del controllo aggiornamenti** (collaudo portable
+  3.2.0, D1): un solo prefisso davanti ai dettagli tecnici in IT e EN
+  («Controllo non riuscito: server non raggiungibili.» / «Check failed:
+  servers unreachable.»; «File di versione non valido.» / «Invalid version
+  file.»); `EsitoControllo.dettaglio` separato da `messaggio`, tentativi senza
+  prefisso ripetuto. Test sul testo esatto IT/EN.
+- **Decimali della dimensione nella lingua attiva** (collaudo portable 3.2.0,
+  D2): `formatta_dimensione(byte, lingua)` usa la virgola per it/fr/es/de/pt
+  e il punto per en/zh (dettaglio aggiornamento e barra di progresso). Test
+  IT/EN/FR.
+- **Barra tok/s dopo il cross-check manuale** (collaudo portable 3.2.0, D3):
+  il segnaposto `⚡ …` non viene più memorizzato in `_tok_ultimo`; a riposo
+  resta l'ultimo tok/s numerico con Σ aggiornato. Test GUI.
 - **Sanificazione (`_sanifica`)**: preserva l'indentazione del codice e delle
   liste (normalizza solo gli spazi interni alla riga): niente più
   `IndentationError` sul codice generato (collaudo GUI 01/12/2026). Test di

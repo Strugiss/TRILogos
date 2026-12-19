@@ -2807,7 +2807,7 @@ class TrilogoApp(Finestra):
         self._tok_ultimo_refresh = 0.0
         self._tok_fine_passo = False     # True tra fine passo e il successivo
         self._tok_out0 = 0               # token out a inizio passo (delta usage)
-        self._tok_ultimo = None          # N47: ultimo segmento tok/s, visibile anche a riposo
+        self._tok_ultimo = None          # N47: ultimo tok/s numerico, visibile anche a riposo
         # A13 rev. 17.1: base congelata del totale di sessione Σ (in+out reali
         # catturati a inizio passo; la stima del passo in corso si somma sopra).
         self._tok_sigma_base = 0
@@ -3779,10 +3779,12 @@ class TrilogoApp(Finestra):
     def _componi_tok(self):
         """Segmento '⚡ <n> tok/s · Σ <totale>' della status bar, SEMPRE visibile
         (N47, 06/10/2026): durante l'elaborazione mostra il valore istantaneo o
-        la media del passo; a riposo resta l'ultimo valore noto ('⚡ 0,0 tok/s'
-        all'avvio). Formato italiano con virgola; '≈' davanti alla media stimata
-        (senza usage reale). Il totale di sessione Σ (A13 rev. 17.1) è sempre in
-        coda: '⚡ 42,3 tok/s · Σ 12.345'."""
+        la media del passo (segnaposto '⚡ …' finché non arriva il primo dato,
+        MAI memorizzato: D3 collaudo 3.2.0); a riposo resta l'ultimo valore
+        numerico noto ('⚡ 0,0 tok/s' all'avvio). Formato italiano con virgola;
+        '≈' davanti alla media stimata (senza usage reale). Il totale di
+        sessione Σ (A13 rev. 17.1) è sempre in coda:
+        '⚡ 42,3 tok/s · Σ 12.345'."""
         if self._busy:
             if self._tok_fine_passo:
                 valore = self._metro.media()
@@ -3791,13 +3793,14 @@ class TrilogoApp(Finestra):
                 else:
                     prefisso = "" if self._metro.media_reale() else "≈"
                     segmento = f"⚡ {prefisso}{self._num_it(valore)} tok/s"
+                    self._tok_ultimo = segmento
             else:
                 istantaneo = self._metro.tok_s()
                 if istantaneo is None:
                     segmento = "⚡ …"
                 else:
                     segmento = f"⚡ {self._num_it(istantaneo)} tok/s"
-            self._tok_ultimo = segmento
+                    self._tok_ultimo = segmento
         else:
             segmento = self._tok_ultimo or "⚡ 0,0 tok/s"
         return f"{segmento} · Σ {self._componi_sigma()}"
@@ -4731,10 +4734,14 @@ class TrilogoApp(Finestra):
             if self._agg_finestra() is not None:
                 self._apri_dettaglio_aggiornamento(esito.info)
             return
+        # D1 (collaudo 3.2.0): il template localizzato porta il prefisso una
+        # sola volta; il dettaglio tecnico arriva separato nell'esito (ripiego
+        # sul messaggio storico se il dettaglio manca).
+        dettaglio = esito.dettaglio or esito.messaggio
         if esito.stato == STATO_FILE_NON_VALIDO:
-            testo = t["agg_stato_file_non_valido"].format(dettaglio=esito.messaggio)
+            testo = t["agg_stato_file_non_valido"].format(dettaglio=dettaglio)
         else:
-            testo = t["agg_stato_errore_rete"].format(dettaglio=esito.messaggio)
+            testo = t["agg_stato_errore_rete"].format(dettaglio=dettaglio)
         self._agg_mostra_stato(testo)
         try:
             messagebox.showwarning(t["agg_titolo"], testo, parent=self)
@@ -4797,7 +4804,7 @@ class TrilogoApp(Finestra):
 
         testo_dettaglio = t["agg_dettaglio"].format(
             nuova=info.versione, locale=VERSIONE, data=info.data,
-            dimensione=formatta_dimensione(info.dimensione),
+            dimensione=formatta_dimensione(info.dimensione, self.lingua),
             byte=info.dimensione, note=info.note)
         self._txt_dettaglio_agg = tk.Text(
             win, height=8, bg=PALETTE["campo"], fg=PALETTE["testo"],
@@ -4916,8 +4923,8 @@ class TrilogoApp(Finestra):
             return
         try:
             self._lbl_progresso_agg.configure(
-                text=f"{formatta_dimensione(fatto)} / "
-                     f"{formatta_dimensione(totale)}")
+                text=f"{formatta_dimensione(fatto, self.lingua)} / "
+                     f"{formatta_dimensione(totale, self.lingua)}")
             self._barra_progresso_agg.configure(
                 maximum=max(1, int(totale)), value=min(int(fatto), int(totale)))
         except (tk.TclError, AttributeError):

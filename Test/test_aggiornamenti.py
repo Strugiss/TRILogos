@@ -431,14 +431,27 @@ class TestFunzioniPuri(unittest.TestCase):
                          "TRILogos_3.2.0_portable_win64.zip")
 
     def test_formatta_dimensione(self):
+        # D2 (collaudo 3.2.0): separatore decimale della lingua; default IT
+        # con la virgola, punto per en/zh.
         casi = {
-            0: "0 B", 1: "1 B", 1023: "1023 B", 1024: "1.0 KB",
-            929 * 1024: "929.0 KB", 1024 ** 2: "1.0 MB",
-            1234567: "1.2 MB", 1024 ** 3: "1.00 GB",
-            int(2.71 * 1024 ** 3): "2.71 GB", 1024 ** 4: "1.00 TB",
+            0: "0 B", 1: "1 B", 1023: "1023 B", 1024: "1,0 KB",
+            929 * 1024: "929,0 KB", 1024 ** 2: "1,0 MB",
+            1234567: "1,2 MB", 1024 ** 3: "1,00 GB",
+            int(2.71 * 1024 ** 3): "2,71 GB", 1024 ** 4: "1,00 TB",
         }
         for valore, atteso in casi.items():
             self.assertEqual(formatta_dimensione(valore), atteso, valore)
+            self.assertEqual(formatta_dimensione(valore, "it"), atteso, valore)
+        for lingua in ("fr", "es", "de", "pt"):
+            self.assertEqual(formatta_dimensione(1234567, lingua),
+                             "1,2 MB", lingua)
+            self.assertEqual(formatta_dimensione(1024 ** 3, lingua),
+                             "1,00 GB", lingua)
+        for lingua in ("en", "zh"):
+            self.assertEqual(formatta_dimensione(1234567, lingua),
+                             "1.2 MB", lingua)
+            self.assertEqual(formatta_dimensione(1024 ** 3, lingua),
+                             "1.00 GB", lingua)
         for invalido in (None, "abc", float("nan"), float("inf")):
             self.assertEqual(formatta_dimensione(invalido), "—")
         self.assertEqual(formatta_dimensione(-5), "0 B")
@@ -600,6 +613,45 @@ class TestControllo(unittest.TestCase):
                 "3.2.0", primario, "", timeout=(1, 1))
             self.assertEqual(esito.stato, STATO_FILE_NON_VALIDO)
             self.assertIn("pacchetto", esito.messaggio)
+
+    def test_messaggio_dettaglio_un_solo_prefisso(self):
+        """D1 (collaudo 3.2.0): `dettaglio` tecnico separato da `messaggio`;
+        il messaggio italiano ha il prefisso una sola volta."""
+        with server_prova() as server:
+            porta = server.server_address[1]
+            primario = "http://127.0.0.1:%d/version.json" % porta
+            riserva = "http://127.0.0.1:%d/riserva/version.json" % porta
+            server.routes["/version.json"] = {"status": 404, "body": b""}
+            server.routes["/riserva/version.json"] = {
+                "status": 404, "body": b""}
+            esito = controlla_aggiornamenti(
+                "3.2.0", primario, riserva, timeout=(1, 1))
+            dettaglio = "%s — HTTP 404; %s — HTTP 404" % (primario, riserva)
+            self.assertEqual(esito.stato, STATO_ERRORE_RETE)
+            self.assertEqual(esito.dettaglio, dettaglio)
+            self.assertEqual(
+                esito.messaggio,
+                "Controllo non riuscito: server non raggiungibili. "
+                + dettaglio)
+            self.assertEqual(
+                esito.messaggio.count("Controllo non riuscito"), 1)
+            # contenuto non valido su entrambe le sorgenti (campo pacchetto)
+            corpo = _json_versione(porta, "3.3.0",
+                                   pacchetto="http://evil.example/x.zip")
+            server.routes["/version.json"] = {"body": corpo}
+            server.routes["/riserva/version.json"] = {"body": corpo}
+            esito = controlla_aggiornamenti(
+                "3.2.0", primario, riserva, timeout=(1, 1))
+            motivo = "campo 'pacchetto' non consentito (URL)"
+            dettaglio = "%s — %s; %s — %s" % (
+                primario, motivo, riserva, motivo)
+            self.assertEqual(esito.stato, STATO_FILE_NON_VALIDO)
+            self.assertEqual(esito.dettaglio, dettaglio)
+            self.assertEqual(
+                esito.messaggio,
+                "File di versione non valido. " + dettaglio)
+            self.assertEqual(
+                esito.messaggio.count("File di versione non valido"), 1)
 
 
 # ---- download ----
@@ -1709,6 +1761,117 @@ class TestGUIAggiornamenti(unittest.TestCase):
         finally:
             app.destroy()
 
+    def test_errore_controllo_testo_esatto_it_en(self):
+        """D1 (collaudo 3.2.0): un solo prefisso nel messaggio d'errore del
+        controllo; testo esatto in IT e EN per errore di rete e file non
+        valido, dal modulo core vero al widget."""
+        mod = _modulo_gui()
+        with server_prova() as server:
+            porta = server.server_address[1]
+            primario = "http://127.0.0.1:%d/version.json" % porta
+            riserva = "http://127.0.0.1:%d/riserva/version.json" % porta
+
+            def finto_controllo(versione_locale, *args, **kwargs):
+                return aggiornamenti.controlla_aggiornamenti(
+                    versione_locale, primario, riserva, timeout=(1, 2))
+
+            attese = {
+                "it": (
+                    "Controllo non riuscito: server non raggiungibili. ",
+                    "File di versione non valido. "),
+                "en": (
+                    "Check failed: servers unreachable. ",
+                    "Invalid version file. "),
+            }
+            for lingua in ("it", "en"):
+                prefisso_rete, prefisso_file = attese[lingua]
+                app = _crea_app(lingua)
+                try:
+                    finestra = self._apri_finestra(app)
+                    # entrambe le sorgenti 404 -> errore di rete
+                    server.routes.clear()
+                    server.routes["/version.json"] = {
+                        "status": 404, "body": b""}
+                    server.routes["/riserva/version.json"] = {
+                        "status": 404, "body": b""}
+                    dettaglio_rete = "%s — HTTP 404; %s — HTTP 404" % (
+                        primario, riserva)
+                    atteso_rete = prefisso_rete + dettaglio_rete
+                    with unittest.mock.patch.object(
+                            mod, "controlla_aggiornamenti",
+                            side_effect=finto_controllo), \
+                            unittest.mock.patch.object(
+                                mod.threading, "Thread", ThreadSincrono), \
+                            unittest.mock.patch.object(
+                                mod.messagebox, "showwarning") as warn:
+                        finestra._btn_controlla._clicca(None)
+                    self.assertEqual(finestra._lbl_stato.cget("text"),
+                                     atteso_rete, lingua)
+                    self.assertEqual(warn.call_count, 1, lingua)
+                    self.assertEqual(warn.call_args[0][1], atteso_rete,
+                                     lingua)
+                    self.assertEqual(
+                        atteso_rete.count(prefisso_rete.strip()), 1, lingua)
+                    # entrambe le sorgenti con contenuto non valido
+                    server.routes.clear()
+                    corpo = _json_versione(
+                        porta, "3.3.0",
+                        pacchetto="http://evil.example/x.zip")
+                    server.routes["/version.json"] = {"body": corpo}
+                    server.routes["/riserva/version.json"] = {"body": corpo}
+                    motivo = "campo 'pacchetto' non consentito (URL)"
+                    dettaglio_file = "%s — %s; %s — %s" % (
+                        primario, motivo, riserva, motivo)
+                    atteso_file = prefisso_file + dettaglio_file
+                    with unittest.mock.patch.object(
+                            mod, "controlla_aggiornamenti",
+                            side_effect=finto_controllo), \
+                            unittest.mock.patch.object(
+                                mod.threading, "Thread", ThreadSincrono), \
+                            unittest.mock.patch.object(
+                                mod.messagebox, "showwarning") as warn:
+                        finestra._btn_controlla._clicca(None)
+                    self.assertEqual(finestra._lbl_stato.cget("text"),
+                                     atteso_file, lingua)
+                    self.assertEqual(warn.call_count, 1, lingua)
+                    self.assertEqual(warn.call_args[0][1], atteso_file,
+                                     lingua)
+                    self.assertEqual(
+                        atteso_file.count(prefisso_file.strip()), 1, lingua)
+                finally:
+                    app.destroy()
+
+    def test_dimensione_decimale_lingua_dettaglio_e_progresso(self):
+        """D2 (collaudo 3.2.0): dimensione col separatore decimale della
+        lingua nel dettaglio e nella barra di progresso."""
+        mod = _modulo_gui()
+        info = _info_gui()
+        attesi = {
+            "it": ("1,2 MB", "256,0 KB / 1,1 MB"),
+            "en": ("1.2 MB", "256.0 KB / 1.1 MB"),
+            "fr": ("1,2 MB", "256,0 KB / 1,1 MB"),
+        }
+        for lingua, (dimensione, progresso) in attesi.items():
+            app = _crea_app(lingua)
+            try:
+                app._apri_dettaglio_aggiornamento(info)
+                atteso_dettaglio = mod.TESTI[lingua]["agg_dettaglio"].format(
+                    nuova=info.versione, locale=mod.VERSIONE,
+                    data=info.data, dimensione=dimensione,
+                    byte=info.dimensione, note=info.note)
+                self.assertEqual(
+                    app._txt_dettaglio_agg.get("1.0", "end-1c"),
+                    atteso_dettaglio, lingua)
+                app._agg_pulisci_finestra("_win_dettaglio_agg")
+                with unittest.mock.patch.object(
+                        mod.threading, "Thread", ThreadNonParte):
+                    app._avvia_download_aggiornamento(info)
+                app._agg_progresso(262144, 1205168)
+                self.assertEqual(app._lbl_progresso_agg.cget("text"),
+                                 progresso, lingua)
+            finally:
+                app.destroy()
+
     def test_download_progresso_annullamento_errore(self):
         mod = _modulo_gui()
         app = _crea_app()
@@ -2103,6 +2266,45 @@ class TestGUIAggiornamenti(unittest.TestCase):
             self.assertEqual(finestra.title(), mod.TESTI["en"]["agg_titolo"])
             self.assertEqual(finestra._lbl_privacy.cget("text"),
                              mod.TESTI["en"]["agg_privacy"])
+        finally:
+            app.destroy()
+
+
+# ---- D3 (collaudo 3.2.0): barra tok/s dopo il cross-check manuale ----
+
+class TestGUIBarraTok(unittest.TestCase):
+    def test_segnaposto_non_salvato_in_tok_ultimo(self):
+        """Il segnaposto '⚡ …' mostrato durante il lavoro non sostituisce
+        l'ultimo tok/s numerico: a riposo resta il numero con Σ aggiornato."""
+        mod = _modulo_gui()
+        app = _crea_app()
+        try:
+            app.canale.token_totali = {"in": 1000, "out": 2515}  # Σ 3.515
+            app._tok_ultimo = "⚡ 18,4 tok/s"
+            # cross-check manuale in corso: lavoro attivo, metro azzerato
+            app._busy = True
+            app._tok_reset()
+            app._tok_inizio_passo()
+            self.assertEqual(app._componi_tok(), "⚡ … · Σ 3.515")
+            self.assertEqual(app._tok_ultimo, "⚡ 18,4 tok/s")
+            # a riposo: l'ultimo tok/s numerico, non il segnaposto, con Σ
+            app._busy = False
+            app._tok_reset()
+            self.assertEqual(app._componi_tok(),
+                             "⚡ 18,4 tok/s · Σ 3.515")
+            self.assertEqual(app._tok_ultimo, "⚡ 18,4 tok/s")
+            # un nuovo valore numerico (media reale) aggiorna l'ultimo noto
+            app._busy = True
+            app._tok_reset()
+            app._metro.finalizza(458, 20.0)          # 22,9 tok/s reali
+            app._tok_fine_passo = True
+            self.assertEqual(app._componi_tok(),
+                             "⚡ 22,9 tok/s · Σ 3.515")
+            app._busy = False
+            app._tok_reset()
+            self.assertEqual(app._componi_tok(),
+                             "⚡ 22,9 tok/s · Σ 3.515")
+            self.assertEqual(app._tok_ultimo, "⚡ 22,9 tok/s")
         finally:
             app.destroy()
 
