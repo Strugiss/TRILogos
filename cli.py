@@ -12,7 +12,10 @@ Mappa dei 6 passi stampati:
 La CLI di prova usa DUE voci (A · B): il Canale supporta la terza voce C,
 usata dalla GUI; qui il verificatore del cross-check è B."""
 import sys, os, argparse, json, inspect
-sys.stdout.reconfigure(encoding="utf-8")
+if sys.stdout is not None:
+    sys.stdout.reconfigure(encoding="utf-8")
+if sys.stderr is not None:
+    sys.stderr.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from core import percorsi
 from core.modelli import crea_modello

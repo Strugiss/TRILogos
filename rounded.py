@@ -10,9 +10,9 @@ import tkinter as tk
 from tkinter import font as tkfont
 
 try:
-    from labgui import PALETTE, FONT_B
+    from labgui import PALETTE, FONT_B, font_famiglia
 except ImportError:
-    from LabGUI.labgui import PALETTE, FONT_B
+    from LabGUI.labgui import PALETTE, FONT_B, font_famiglia
 
 PADX = 10
 PADY = 5
@@ -22,7 +22,7 @@ class PulsanteRotondo(tk.Canvas):
     def __init__(self, master, testo="", comando=None, width=0, raggio=12,
                  colore=PALETTE["ambra"], colore_hover="#f7c948",
                  colore_disabled="#4a4d57", colore_testo="#101014"):
-        font = tkfont.Font(root=master, family="Segoe UI", size=10, weight="bold")
+        font = tkfont.Font(root=master, family=font_famiglia(), size=10, weight="bold")
         unita = font.measure("0")
         margine = 2
         if width:
@@ -59,7 +59,7 @@ class PulsanteRotondo(tk.Canvas):
                      lar - r, alt - 1, r, alt - 1, 0, alt - 1, 0, alt - 1 - r]
             self.create_polygon(punti, smooth=True, fill=colore, outline="")
         testo = self._testo
-        font = tkfont.Font(root=self, family="Segoe UI", size=10, weight="bold")
+        font = tkfont.Font(root=self, family=font_famiglia(), size=10, weight="bold")
         if font.measure(testo) > lar - 8:
             while testo and font.measure(testo + "…") > lar - 8:
                 testo = testo[:-1]
@@ -86,7 +86,7 @@ class PulsanteRotondo(tk.Canvas):
     def configure(self, **opzioni):
         if "text" in opzioni:
             self._testo = opzioni.pop("text")
-            font = tkfont.Font(root=self, family="Segoe UI", size=10, weight="bold")
+            font = tkfont.Font(root=self, family=font_famiglia(), size=10, weight="bold")
             nuova = max(self._larghezza_min, font.measure(self._testo) + 2 * PADX + 4)
             super().configure(width=nuova)
             self._disegna()

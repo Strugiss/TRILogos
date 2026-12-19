@@ -4,6 +4,7 @@ Uso nei progetti: from labgui import Finestra, Colonna, Pulsante
 Profili: user-friendly, WYSIWYG — tutto ciò che accade appare nella finestra.
 Stile ambra TRILogos: poli/pulsanti/bordi #f0b429, angoli arrotondati raggio 12
 (lista punti di rounded.py, taglio 3px simmetrico)."""
+import os
 import tkinter as tk
 from tkinter import ttk
 from tkinter import font as tkfont
@@ -32,9 +33,17 @@ PALETTE = {
     "rosso": "#ff5c5c",
     "errore": "#ffb3b3",
 }
-FONT = ("Segoe UI", 10)
-FONT_B = ("Segoe UI", 10, "bold")
-FONT_H = ("Segoe UI", 11, "bold")
+def font_famiglia(mono=False):
+    """Famiglia di font di sistema (PL-12): Segoe UI/Consolas su Windows,
+    DejaVu Sans/Mono su Linux (presente in Ubuntu 22.04)."""
+    if os.name == "nt":
+        return "Consolas" if mono else "Segoe UI"
+    return "DejaVu Sans Mono" if mono else "DejaVu Sans"
+
+
+FONT = (font_famiglia(), 10)
+FONT_B = (font_famiglia(), 10, "bold")
+FONT_H = (font_famiglia(), 11, "bold")
 
 
 def _punti_arrotondati(r, w, h):
@@ -109,6 +118,8 @@ class Tooltip:
         widget.bind("<Leave>", self._esci, add="+")
         widget.bind("<ButtonPress>", self._esci, add="+")
         widget.bind("<MouseWheel>", self._esci, add="+")
+        widget.bind("<Button-4>", self._esci, add="+")
+        widget.bind("<Button-5>", self._esci, add="+")
 
     def _entra(self, evento=None):
         self._annulla()
@@ -149,7 +160,7 @@ class Tooltip:
         self._finestra.wm_geometry(f"+{x}+{y}")
         self._finestra.configure(bg=PALETTE["bordo_cornici"])
         tk.Label(self._finestra, text=self._testo_attuale(), bg=PALETTE["campo"],
-                 fg=PALETTE["testo"], font=("Segoe UI", 9), justify="left",
+                 fg=PALETTE["testo"], font=(font_famiglia(), 9), justify="left",
                  padx=8, pady=4).pack(padx=1, pady=1)
 
     def _nascondi(self):
@@ -211,7 +222,7 @@ class ComboRotonda(tk.Canvas):
         self._stato = state
         self._hover = False
         self.combo = ttk.Combobox(self, values=values, state=state, width=width,
-                                  font=("Segoe UI", 9), style="Ambra.TCombobox")
+                                  font=(font_famiglia(), 9), style="Ambra.TCombobox")
         self._item = self.create_window(0, 0, window=self.combo, anchor="nw", tags=("win",))
         self.update_idletasks()
         super().configure(width=self.combo.winfo_reqwidth() + 2 * pad,
@@ -276,7 +287,7 @@ class BoxArrotondato(tk.Canvas):
         super().__init__(master, bg=bg or PALETTE["pannello"], highlightthickness=0, bd=0)
         self.box = tk.Text(self, wrap="word", width=larghezza_ch, height=altezza_righe,
                            bg=PALETTE["campo"], fg=PALETTE["testo"],
-                           insertbackground=PALETTE["testo"], font=("Consolas", 10),
+                           insertbackground=PALETTE["testo"], font=(font_famiglia(True), 10),
                            relief="flat", bd=0, highlightthickness=0,
                            selectbackground=PALETTE["selectbackground"],
                            selectforeground=PALETTE["selectforeground"],
@@ -422,7 +433,7 @@ class Pill(tk.Canvas):
         self._raggio = raggio
         self._padx = padx
         self._pady = pady
-        self._font = tkfont.Font(root=master, family="Segoe UI", size=10, weight="bold")
+        self._font = tkfont.Font(root=master, family=font_famiglia(), size=10, weight="bold")
         altezza = self._font.metrics("linespace") + 2 * pady + 4
         larghezza = self._font.measure(testo) + 2 * padx + 4
         super().__init__(master, width=larghezza, height=altezza,
@@ -472,7 +483,7 @@ class Colonna(ttk.Frame):
             self.lbl_modello = None
         else:
             self.lbl_modello = tk.Label(header, text=modello, bg=PALETTE["pannello"],
-                                        fg=PALETTE["secondario"], font=("Segoe UI", 9))
+                                        fg=PALETTE["secondario"], font=(font_famiglia(), 9))
             self.lbl_modello.pack(side="left", padx=8)
         self.boxwrap = BoxArrotondato(self, altezza_righe=altezza_box)
         self.box = self.boxwrap.box
@@ -515,7 +526,7 @@ class Finestra(tk.Tk):
                               selectforeground=PALETTE["selectforeground"],
                               bordercolor=PALETTE["pannello"],
                               lightcolor=PALETTE["pannello"], darkcolor=PALETTE["pannello"])
-        self._stile.configure("TCombobox", font=("Segoe UI", 9), padding=(8, 3),
+        self._stile.configure("TCombobox", font=(font_famiglia(), 9), padding=(8, 3),
                               fieldbackground=PALETTE["campo"],
                               foreground=PALETTE["testo"], arrowcolor=PALETTE["ambra"],
                               bordercolor=PALETTE["pannello"],
@@ -544,7 +555,7 @@ class Finestra(tk.Tk):
         ttk.Label(self.est, text=titolo, font=FONT_H, foreground=PALETTE["testo"],
                   background=PALETTE["sfondo"]).pack(side="left")
         self._status = tk.Label(self, text="● pronto", anchor="w", bg=PALETTE["pannello"],
-                                fg=PALETTE["secondario"], font=("Segoe UI", 9), padx=10, pady=4)
+                                fg=PALETTE["secondario"], font=(font_famiglia(), 9), padx=10, pady=4)
         self._status.pack(fill="x", side="bottom")
         self.contenuto = ttk.Frame(self)
         self.contenuto.pack(fill="both", expand=True, padx=8, pady=4)

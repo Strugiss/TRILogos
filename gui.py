@@ -5,7 +5,7 @@ cross-check automatico (verificatore bambino) con verdetto finale.
 Layout TRIVOICE: barra SUPERVISORE (84px) + riga 4 riquadri (420px:
 pulsanti 200 + LLM1/LLM2/LLM3 325×3) + risposta univoca (284px).
 Selettore lingua (7 lingue) per interfaccia e risposte dei modelli."""
-import sys, os, json, threading, queue, traceback, time, socket, webbrowser, datetime
+import sys, os, json, threading, queue, traceback, time, socket, webbrowser, datetime, subprocess
 from pathlib import Path
 from urllib.parse import urlparse
 import tkinter as tk
@@ -51,8 +51,106 @@ def _errore_import(e):
     sys.exit(1)
 
 from labgui import (Finestra, Colonna, PALETTE, FONT_B, FONT_H, RiquadroRotondo,
-                    ComboRotonda, BoxArrotondato, Pill, Tooltip)
+                    ComboRotonda, BoxArrotondato, Pill, Tooltip, font_famiglia)
 from rounded import PulsanteRotondo
+
+
+# ---- helper multipiattaforma (PL-12, PL-13) ----
+
+def _rotella(evento):
+    """Direzione della rotella: -1 su, +1 giu'. Su Windows arriva
+    <MouseWheel> con delta; su X11 <Button-4> (su) e <Button-5> (giu') con
+    num. Unico punto per tutti i canvas."""
+    num = getattr(evento, "num", None)
+    if num == 4:
+        return -1
+    if num == 5:
+        return 1
+    delta = getattr(evento, "delta", 0) or 0
+    return -1 if delta > 0 else 1
+
+
+def _bind_rotella(widget, handler):
+    """Associa la rotella: <MouseWheel> piu' <Button-4>/<Button-5> (X11)."""
+    widget.bind("<MouseWheel>", handler)
+    widget.bind("<Button-4>", handler)
+    widget.bind("<Button-5>", handler)
+
+
+def _apri_nel_file_manager(percorso):
+    """Apre una cartella nel file manager di sistema: os.startfile su
+    Windows; xdg-open su POSIX (Popen senza shell, sessione separata) con
+    fallback webbrowser.open. True se avviato."""
+    percorso = str(percorso)
+    if os.name == "nt":
+        os.startfile(percorso)
+        return True
+    try:
+        subprocess.Popen(
+            ["xdg-open", percorso], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True)
+        return True
+    except Exception:
+        try:
+            return bool(webbrowser.open(percorso))
+        except Exception:
+            return False
+
+
+def _nome_file_modello(percorso):
+    """Nome file da un percorso Windows o POSIX (gestisce sia \\ sia /), per
+    mostrare i modelli senza percorsi illeggibili (D-L13)."""
+    testo = str(percorso or "").replace("\\", "/").rstrip("/")
+    if not testo:
+        return ""
+    return testo.rsplit("/", 1)[-1]
+
+
+def _imposta_icona(finestra):
+    """Icona della finestra: .ico su Windows (invariato); PNG 256x256 su
+    Linux via iconphoto (X11 non usa iconbitmap con .ico). Mai eccezioni."""
+    try:
+        if os.name == "nt":
+            percorso_ico = percorsi.resource_path("icona_trilogos.ico")
+            finestra.iconbitmap(bitmap=percorso_ico)
+            finestra.iconbitmap(default=percorso_ico)
+        else:
+            immagine = tk.PhotoImage(
+                file=percorsi.resource_path("icona_trilogos.png"))
+            finestra.iconphoto(True, immagine)
+            finestra._icona_photo = immagine
+    except Exception:
+        pass
+
+
+def _suggerimento_installazione(nome, info=None):
+    """Riga di installazione di un client locale: Windows invariato
+    (ollama.com + winget); su POSIX niente winget: comando terminale
+    ufficiale se previsto (Ollama), altrimenti il link dell'installer."""
+    nome_b = (nome or "").lower()
+    info = info or LOCALI_INFO.get(nome_b, {})
+    if os.name == "nt":
+        if nome_b == "ollama":
+            return ("Installa: ollama.com/download  o  "
+                    + info.get("winget", "winget install Ollama.Ollama"))
+        comando = info.get("winget") or ""
+        return ("Installa: " + comando if comando
+                else "Scarica da " + info.get("installer", ""))
+    comando = info.get("comando_linux") or ""
+    if comando:
+        return "Terminale: " + comando
+    return "Scarica da " + info.get("installer", "")
+
+
+def _pacchetto_agg(info):
+    """Pacchetto della piattaforma corrente (D3: dimensione/SHA/URL del
+    pacchetto giusto), con ripiego difensivo sui 7 campi se assente."""
+    pacchetto = info_pacchetto(info, piattaforma_pacchetto())
+    if pacchetto is None:
+        pacchetto = InfoPiattaforma(
+            info.pacchetto, info.pacchetto_riserva, info.sha256,
+            info.dimensione)
+    return pacchetto
 try:
     from core.clienti import (rileva_clienti, clienti_base, voci_modelli, aggiunti, salva_aggiunti,
                               aggiungi_cliente, rimuovi_cliente, stato_locale,
@@ -66,10 +164,13 @@ try:
     from core.aggiornamenti import (
         AggiornamentoAnnullato, EsitoControllo, STATO_AGGIORNATO,
         STATO_DISPONIBILE, STATO_LOCALE_PIU_RECENTE, STATO_ERRORE_RETE,
-        STATO_FILE_NON_VALIDO, controlla_aggiornamenti, scarica_aggiornamento,
+        STATO_FILE_NON_VALIDO, STATO_PACCHETTO_ASSENTE, PIATTAFORMA_LINUX,
+        controlla_aggiornamenti, scarica_aggiornamento,
         estrai_pacchetto, prepara_script_aggiornamento,
         avvia_script_aggiornamento, leggi_esito_aggiornamento, pulisci_residui,
         in_eseguibile, formatta_dimensione, nome_backup, FILE_ATTESI,
+        piattaforma_pacchetto, file_attesi_piattaforma, nome_script,
+        info_pacchetto, InfoPiattaforma,
         CARTELLA_AGGIORNAMENTI, NOME_SCRIPT, NOME_ESITO, NOME_LOG)
     from core.modelli import crea_modello, modello_da_voce as _modello_da_voce_core, TIMEOUT_RETE
     from core import motore as _motore
@@ -876,6 +977,7 @@ _AGG_TESTI = {
         "agg_stato_locale_piu_recente": "La versione installata ({locale}) è più recente di quella pubblicata ({remota}).",
         "agg_stato_errore_rete": "Controllo non riuscito: server non raggiungibili. {dettaglio}",
         "agg_stato_file_non_valido": "File di versione non valido. {dettaglio}",
+        "agg_stato_pacchetto_assente": "Nuova versione {versione} pubblicata, ma senza pacchetto per Linux x86_64.",
         "agg_dettaglio_titolo": "Aggiornamento disponibile",
         "agg_dettaglio": "Nuova versione: {nuova} (attuale: {locale})\nData: {data}\nDimensione: {dimensione} ({byte} byte)\nNote:\n{note}",
         "agg_impronta": "SHA-256 del pacchetto:",
@@ -894,12 +996,15 @@ _AGG_TESTI = {
         "agg_pronto_riavvia": "Riavvia e aggiorna",
         "agg_pronto_non_applicato": "Aggiornamento pronto ma non applicato.",
         "agg_pronto_manuale": "Avvio da sorgente: l'applicazione automatica vale solo per il portable (TRILogos.exe). I file verificati sono in:\n{cartella}\n\nChiudi TRILogos, copia questi file in una cartella portable (senza toccare dati\\) e riavvia.",
+        "agg_pronto_testo_linux": "TRILogos {nuova} è pronto in Aggiornamenti/{versione}/.\\nDimensione e SHA-256 verificati.\\n\\nPremendo «Riavvia e aggiorna»: TRILogos si chiude, i file attuali vengono salvati in {backup} e sostituiti; la nuova versione riparte da sola con avvia_trilogos.sh. I dati utente (config.json, sessioni, timeline) non vengono toccati.",
+        "agg_pronto_manuale_linux": "Avvio da sorgente: l'applicazione automatica vale solo per il pacchetto Linux (TRILogos). I file verificati sono in:\\n{cartella}\\n\\nChiudi TRILogos, copia questi file nella cartella del pacchetto (senza toccare dati/) e riavvia con ./avvia_trilogos.sh.",
         "agg_pronto_apri_cartella": "Apri cartella",
         "agg_conferma_ferma": "Elaborazione o server del motore attivi: verranno fermati per applicare l'aggiornamento. Continuare?",
         "agg_chiusura": "TRILogos si chiude per applicare l'aggiornamento…",
         "agg_esito_ok": "Aggiornamento a TRILogos {versione} completato.",
         "agg_esito_rollback": "Aggiornamento non applicato: ripristinata la versione {vecchia} ({codice}).",
         "agg_esito_errore": "Aggiornamento non applicato e ripristino incompleto ({codice}). I file di backup sono in Aggiornamenti\\.",
+        "agg_esito_errore_linux": "Aggiornamento non applicato e ripristino incompleto ({codice}). I file di backup sono in Aggiornamenti/.",
         "agg_esito_codice_attesa_timeout": "TRILogos non si è chiuso entro il tempo previsto",
         "agg_esito_codice_staging_incompleta": "file del pacchetto mancanti nella cartella di staging",
         "agg_esito_codice_backup_fallito": "backup dei file attuali non riuscito",
@@ -931,6 +1036,7 @@ _AGG_TESTI = {
         "agg_err_tipo": "tipo non valido",
         "agg_err_fuori_limite": "fuori dai limiti",
         "agg_err_data": "data non valida",
+        "agg_err_piattaforma": "Nessun pacchetto per questa piattaforma.",
     },
     "en": {
         "agg_pulsante": "⬆ Updates…",
@@ -946,6 +1052,7 @@ _AGG_TESTI = {
         "agg_stato_locale_piu_recente": "The installed version ({locale}) is newer than the published one ({remota}).",
         "agg_stato_errore_rete": "Check failed: servers unreachable. {dettaglio}",
         "agg_stato_file_non_valido": "Invalid version file. {dettaglio}",
+        "agg_stato_pacchetto_assente": "New version {versione} published, but without a package for Linux x86_64.",
         "agg_dettaglio_titolo": "Update available",
         "agg_dettaglio": "New version: {nuova} (current: {locale})\nDate: {data}\nSize: {dimensione} ({byte} bytes)\nNotes:\n{note}",
         "agg_impronta": "Package SHA-256:",
@@ -964,12 +1071,15 @@ _AGG_TESTI = {
         "agg_pronto_riavvia": "Restart and update",
         "agg_pronto_non_applicato": "Update ready but not applied.",
         "agg_pronto_manuale": "Running from source: automatic application works only for the portable (TRILogos.exe). Verified files are in:\n{cartella}\n\nClose TRILogos, copy these files into a portable folder (without touching dati\\) and restart.",
+        "agg_pronto_testo_linux": "TRILogos {nuova} is ready in Aggiornamenti/{versione}/.\\nSize and SHA-256 verified.\\n\\nPressing «Restart and update»: TRILogos closes, the current files are saved in {backup} and replaced; the new version restarts by itself with avvia_trilogos.sh. User data (config.json, sessions, timeline) is not touched.",
+        "agg_pronto_manuale_linux": "Running from source: automatic application works only for the Linux package (TRILogos). Verified files are in:\\n{cartella}\\n\\nClose TRILogos, copy these files into the package folder (without touching dati/) and restart with ./avvia_trilogos.sh.",
         "agg_pronto_apri_cartella": "Open folder",
         "agg_conferma_ferma": "Processing or engine server active: they will be stopped to apply the update. Continue?",
         "agg_chiusura": "TRILogos is closing to apply the update…",
         "agg_esito_ok": "Update to TRILogos {versione} completed.",
         "agg_esito_rollback": "Update not applied: version {vecchia} restored ({codice}).",
         "agg_esito_errore": "Update not applied and restore incomplete ({codice}). Backup files are in Aggiornamenti\\.",
+        "agg_esito_errore_linux": "Update not applied and restore incomplete ({codice}). Backup files are in Aggiornamenti/.",
         "agg_esito_codice_attesa_timeout": "TRILogos did not close in time",
         "agg_esito_codice_staging_incompleta": "package files missing in the staging folder",
         "agg_esito_codice_backup_fallito": "backup of the current files failed",
@@ -1001,6 +1111,7 @@ _AGG_TESTI = {
         "agg_err_tipo": "invalid type",
         "agg_err_fuori_limite": "out of range",
         "agg_err_data": "invalid date",
+        "agg_err_piattaforma": "No package for this platform.",
     },
     "fr": {
         "agg_pulsante": "⬆ Mises à jour…",
@@ -1016,6 +1127,7 @@ _AGG_TESTI = {
         "agg_stato_locale_piu_recente": "La version installée ({locale}) est plus récente que celle publiée ({remota}).",
         "agg_stato_errore_rete": "Échec de la vérification : serveurs injoignables. {dettaglio}",
         "agg_stato_file_non_valido": "Fichier de version non valide. {dettaglio}",
+        "agg_stato_pacchetto_assente": "Nouvelle version {versione} publiée, mais sans paquet pour Linux x86_64.",
         "agg_dettaglio_titolo": "Mise à jour disponible",
         "agg_dettaglio": "Nouvelle version : {nuova} (actuelle : {locale})\nDate : {data}\nTaille : {dimensione} ({byte} octets)\nNotes :\n{note}",
         "agg_impronta": "SHA-256 du paquet :",
@@ -1034,12 +1146,15 @@ _AGG_TESTI = {
         "agg_pronto_riavvia": "Redémarrer et mettre à jour",
         "agg_pronto_non_applicato": "Mise à jour prête mais non appliquée.",
         "agg_pronto_manuale": "Lancement depuis les sources : l'application automatique ne vaut que pour le portable (TRILogos.exe). Les fichiers vérifiés sont dans :\n{cartella}\n\nFerme TRILogos, copie ces fichiers dans un dossier portable (sans toucher à dati\\) et redémarre.",
+        "agg_pronto_testo_linux": "TRILogos {nuova} est prêt dans Aggiornamenti/{versione}/.\\nTaille et SHA-256 vérifiés.\\n\\nEn appuyant sur « Redémarrer et mettre à jour » : TRILogos se ferme, les fichiers actuels sont enregistrés dans {backup} et remplacés ; la nouvelle version redémarre seule avec avvia_trilogos.sh. Les données utilisateur (config.json, sessions, timeline) ne sont pas touchées.",
+        "agg_pronto_manuale_linux": "Lancement depuis les sources : l'application automatique ne vaut que pour le paquet Linux (TRILogos). Les fichiers vérifiés sont dans :\\n{cartella}\\n\\nFerme TRILogos, copie ces fichiers dans le dossier du paquet (sans toucher à dati/) et redémarre avec ./avvia_trilogos.sh.",
         "agg_pronto_apri_cartella": "Ouvrir le dossier",
         "agg_conferma_ferma": "Traitement ou serveur du moteur actif : ils seront arrêtés pour appliquer la mise à jour. Continuer ?",
         "agg_chiusura": "TRILogos se ferme pour appliquer la mise à jour…",
         "agg_esito_ok": "Mise à jour vers TRILogos {versione} terminée.",
         "agg_esito_rollback": "Mise à jour non appliquée : version {vecchia} restaurée ({codice}).",
         "agg_esito_errore": "Mise à jour non appliquée et restauration incomplète ({codice}). Les fichiers de sauvegarde sont dans Aggiornamenti\\.",
+        "agg_esito_errore_linux": "Mise à jour non appliquée et restauration incomplète ({codice}). Les fichiers de sauvegarde sont dans Aggiornamenti/.",
         "agg_esito_codice_attesa_timeout": "TRILogos ne s'est pas fermé à temps",
         "agg_esito_codice_staging_incompleta": "fichiers du paquet manquants dans le dossier temporaire",
         "agg_esito_codice_backup_fallito": "sauvegarde des fichiers actuels échouée",
@@ -1071,6 +1186,7 @@ _AGG_TESTI = {
         "agg_err_tipo": "type non valide",
         "agg_err_fuori_limite": "hors limites",
         "agg_err_data": "date non valide",
+        "agg_err_piattaforma": "Aucun paquet pour cette plateforme.",
     },
     "es": {
         "agg_pulsante": "⬆ Actualizaciones…",
@@ -1086,6 +1202,7 @@ _AGG_TESTI = {
         "agg_stato_locale_piu_recente": "La versión instalada ({locale}) es más reciente que la publicada ({remota}).",
         "agg_stato_errore_rete": "Comprobación fallida: servidores inaccesibles. {dettaglio}",
         "agg_stato_file_non_valido": "Archivo de versión no válido. {dettaglio}",
+        "agg_stato_pacchetto_assente": "Nueva versión {versione} publicada, pero sin paquete para Linux x86_64.",
         "agg_dettaglio_titolo": "Actualización disponible",
         "agg_dettaglio": "Nueva versión: {nuova} (actual: {locale})\nFecha: {data}\nTamaño: {dimensione} ({byte} bytes)\nNotas:\n{note}",
         "agg_impronta": "SHA-256 del paquete:",
@@ -1104,12 +1221,15 @@ _AGG_TESTI = {
         "agg_pronto_riavvia": "Reiniciar y actualizar",
         "agg_pronto_non_applicato": "Actualización lista pero no aplicada.",
         "agg_pronto_manuale": "Ejecución desde código fuente: la aplicación automática solo vale para el portable (TRILogos.exe). Los archivos verificados están en:\n{cartella}\n\nCierra TRILogos, copia estos archivos en una carpeta portable (sin tocar dati\\) y reinicia.",
+        "agg_pronto_testo_linux": "TRILogos {nuova} está listo en Aggiornamenti/{versione}/.\\nTamaño y SHA-256 verificados.\\n\\nAl pulsar «Reiniciar y actualizar»: TRILogos se cierra, los archivos actuales se guardan en {backup} y se sustituyen; la nueva versión se reinicia sola con avvia_trilogos.sh. Los datos de usuario (config.json, sesiones, timeline) no se tocan.",
+        "agg_pronto_manuale_linux": "Ejecución desde código fuente: la aplicación automática solo vale para el paquete Linux (TRILogos). Los archivos verificados están en:\\n{cartella}\\n\\nCierra TRILogos, copia estos archivos en la carpeta del paquete (sin tocar dati/) y reinicia con ./avvia_trilogos.sh.",
         "agg_pronto_apri_cartella": "Abrir carpeta",
         "agg_conferma_ferma": "Procesamiento o servidor del motor activos: se detendrán para aplicar la actualización. ¿Continuar?",
         "agg_chiusura": "TRILogos se cierra para aplicar la actualización…",
         "agg_esito_ok": "Actualización a TRILogos {versione} completada.",
         "agg_esito_rollback": "Actualización no aplicada: restaurada la versión {vecchia} ({codice}).",
         "agg_esito_errore": "Actualización no aplicada y restauración incompleta ({codice}). Los archivos de copia están en Aggiornamenti\\.",
+        "agg_esito_errore_linux": "Actualización no aplicada y restauración incompleta ({codice}). Los archivos de copia están en Aggiornamenti/.",
         "agg_esito_codice_attesa_timeout": "TRILogos no se cerró a tiempo",
         "agg_esito_codice_staging_incompleta": "faltan archivos del paquete en la carpeta de preparación",
         "agg_esito_codice_backup_fallito": "copia de seguridad de los archivos actuales fallida",
@@ -1141,6 +1261,7 @@ _AGG_TESTI = {
         "agg_err_tipo": "tipo no válido",
         "agg_err_fuori_limite": "fuera de límites",
         "agg_err_data": "fecha no válida",
+        "agg_err_piattaforma": "No hay paquete para esta plataforma.",
     },
     "de": {
         "agg_pulsante": "⬆ Aktualisierungen…",
@@ -1156,6 +1277,7 @@ _AGG_TESTI = {
         "agg_stato_locale_piu_recente": "Die installierte Version ({locale}) ist neuer als die veröffentlichte ({remota}).",
         "agg_stato_errore_rete": "Prüfung fehlgeschlagen: Server nicht erreichbar. {dettaglio}",
         "agg_stato_file_non_valido": "Ungültige Versionsdatei. {dettaglio}",
+        "agg_stato_pacchetto_assente": "Neue Version {versione} veröffentlicht, aber ohne Paket für Linux x86_64.",
         "agg_dettaglio_titolo": "Aktualisierung verfügbar",
         "agg_dettaglio": "Neue Version: {nuova} (aktuell: {locale})\nDatum: {data}\nGröße: {dimensione} ({byte} Bytes)\nHinweise:\n{note}",
         "agg_impronta": "SHA-256 des Pakets:",
@@ -1174,12 +1296,15 @@ _AGG_TESTI = {
         "agg_pronto_riavvia": "Neu starten und aktualisieren",
         "agg_pronto_non_applicato": "Aktualisierung bereit, aber nicht angewendet.",
         "agg_pronto_manuale": "Start aus dem Quellcode: die automatische Anwendung gilt nur für das Portable (TRILogos.exe). Die geprüften Dateien sind in:\n{cartella}\n\nSchließen Sie TRILogos, kopieren Sie diese Dateien in einen Portable-Ordner (ohne dati\\ zu berühren) und starten Sie neu.",
+        "agg_pronto_testo_linux": "TRILogos {nuova} ist bereit in Aggiornamenti/{versione}/.\\nGröße und SHA-256 geprüft.\\n\\nBeim Drücken von «Neu starten und aktualisieren»: TRILogos schließt, die aktuellen Dateien werden in {backup} gespeichert und ersetzt; die neue Version startet von selbst mit avvia_trilogos.sh. Benutzerdaten (config.json, Sitzungen, Timeline) werden nicht berührt.",
+        "agg_pronto_manuale_linux": "Start aus dem Quellcode: die automatische Anwendung gilt nur für das Linux-Paket (TRILogos). Die geprüften Dateien sind in:\\n{cartella}\\n\\nSchließen Sie TRILogos, kopieren Sie diese Dateien in den Paketordner (ohne dati/ zu berühren) und starten Sie mit ./avvia_trilogos.sh neu.",
         "agg_pronto_apri_cartella": "Ordner öffnen",
         "agg_conferma_ferma": "Verarbeitung oder Motor-Server aktiv: sie werden gestoppt, um die Aktualisierung anzuwenden. Fortfahren?",
         "agg_chiusura": "TRILogos schließt, um die Aktualisierung anzuwenden…",
         "agg_esito_ok": "Aktualisierung auf TRILogos {versione} abgeschlossen.",
         "agg_esito_rollback": "Aktualisierung nicht angewendet: Version {vecchia} wiederhergestellt ({codice}).",
         "agg_esito_errore": "Aktualisierung nicht angewendet und Wiederherstellung unvollständig ({codice}). Die Sicherungsdateien sind in Aggiornamenti\\.",
+        "agg_esito_errore_linux": "Aktualisierung nicht angewendet und Wiederherstellung unvollständig ({codice}). Die Sicherungsdateien sind in Aggiornamenti/.",
         "agg_esito_codice_attesa_timeout": "TRILogos wurde nicht rechtzeitig geschlossen",
         "agg_esito_codice_staging_incompleta": "Paketdateien fehlen im Staging-Ordner",
         "agg_esito_codice_backup_fallito": "Sicherung der aktuellen Dateien fehlgeschlagen",
@@ -1211,6 +1336,7 @@ _AGG_TESTI = {
         "agg_err_tipo": "ungültiger Typ",
         "agg_err_fuori_limite": "außerhalb der Grenzen",
         "agg_err_data": "ungültiges Datum",
+        "agg_err_piattaforma": "Kein Paket für diese Plattform.",
     },
     "pt": {
         "agg_pulsante": "⬆ Atualizações…",
@@ -1226,6 +1352,7 @@ _AGG_TESTI = {
         "agg_stato_locale_piu_recente": "A versão instalada ({locale}) é mais recente do que a publicada ({remota}).",
         "agg_stato_errore_rete": "Verificação falhou: servidores inacessíveis. {dettaglio}",
         "agg_stato_file_non_valido": "Ficheiro de versão inválido. {dettaglio}",
+        "agg_stato_pacchetto_assente": "Nova versão {versione} publicada, mas sem pacote para Linux x86_64.",
         "agg_dettaglio_titolo": "Atualização disponível",
         "agg_dettaglio": "Nova versão: {nuova} (atual: {locale})\nData: {data}\nTamanho: {dimensione} ({byte} bytes)\nNotas:\n{note}",
         "agg_impronta": "SHA-256 do pacote:",
@@ -1244,12 +1371,15 @@ _AGG_TESTI = {
         "agg_pronto_riavvia": "Reiniciar e atualizar",
         "agg_pronto_non_applicato": "Atualização pronta mas não aplicada.",
         "agg_pronto_manuale": "Arranque a partir do código-fonte: a aplicação automática só vale para o portable (TRILogos.exe). Os ficheiros verificados estão em:\n{cartella}\n\nFecha o TRILogos, copia estes ficheiros para uma pasta portable (sem tocar em dati\\) e reinicia.",
+        "agg_pronto_testo_linux": "TRILogos {nuova} está pronto em Aggiornamenti/{versione}/.\\nTamanho e SHA-256 verificados.\\n\\nAo pressionar «Reiniciar e atualizar»: o TRILogos fecha, os ficheiros atuais são guardados em {backup} e substituídos; a nova versão arranca sozinha com avvia_trilogos.sh. Os dados do utilizador (config.json, sessões, timeline) não são tocados.",
+        "agg_pronto_manuale_linux": "Arranque a partir do código-fonte: a aplicação automática só vale para o pacote Linux (TRILogos). Os ficheiros verificados estão em:\\n{cartella}\\n\\nFecha o TRILogos, copia estes ficheiros para a pasta do pacote (sem tocar em dati/) e reinicia com ./avvia_trilogos.sh.",
         "agg_pronto_apri_cartella": "Abrir pasta",
         "agg_conferma_ferma": "Processamento ou servidor do motor ativos: serão parados para aplicar a atualização. Continuar?",
         "agg_chiusura": "O TRILogos está a fechar para aplicar a atualização…",
         "agg_esito_ok": "Atualização para TRILogos {versione} concluída.",
         "agg_esito_rollback": "Atualização não aplicada: versão {vecchia} reposta ({codice}).",
         "agg_esito_errore": "Atualização não aplicada e reposição incompleta ({codice}). Os ficheiros de cópia estão em Aggiornamenti\\.",
+        "agg_esito_errore_linux": "Atualização não aplicada e reposição incompleta ({codice}). Os ficheiros de cópia estão em Aggiornamenti/.",
         "agg_esito_codice_attesa_timeout": "O TRILogos não fechou a tempo",
         "agg_esito_codice_staging_incompleta": "faltam ficheiros do pacote na pasta de preparação",
         "agg_esito_codice_backup_fallito": "cópia de segurança dos ficheiros atuais falhou",
@@ -1281,6 +1411,7 @@ _AGG_TESTI = {
         "agg_err_tipo": "tipo inválido",
         "agg_err_fuori_limite": "fora dos limites",
         "agg_err_data": "data inválida",
+        "agg_err_piattaforma": "Nenhum pacote para esta plataforma.",
     },
     "zh": {
         "agg_pulsante": "⬆ 更新…",
@@ -1296,6 +1427,7 @@ _AGG_TESTI = {
         "agg_stato_locale_piu_recente": "已安装版本（{locale}）比已发布版本（{remota}）更新。",
         "agg_stato_errore_rete": "检查失败：服务器不可达。{dettaglio}",
         "agg_stato_file_non_valido": "版本文件无效。{dettaglio}",
+        "agg_stato_pacchetto_assente": "新版本 {versione} 已发布，但没有适用于 Linux x86_64 的软件包。",
         "agg_dettaglio_titolo": "有可用更新",
         "agg_dettaglio": "新版本：{nuova}（当前：{locale}）\n日期：{data}\n大小：{dimensione}（{byte} 字节）\n说明：\n{note}",
         "agg_impronta": "软件包 SHA-256：",
@@ -1314,12 +1446,15 @@ _AGG_TESTI = {
         "agg_pronto_riavvia": "重启并更新",
         "agg_pronto_non_applicato": "更新已就绪但未应用。",
         "agg_pronto_manuale": "从源码运行：自动应用仅适用于便携版（TRILogos.exe）。已校验的文件位于：\n{cartella}\n\n关闭 TRILogos，将这些文件复制到便携文件夹（不要改动 dati\\）并重启。",
+        "agg_pronto_testo_linux": "TRILogos {nuova} 已就绪于 Aggiornamenti/{versione}/。\\n已校验大小和 SHA-256。\\n\\n按下“重启并更新”：TRILogos 将关闭，当前文件保存到 {backup} 并替换；新版本通过 avvia_trilogos.sh 自动重新启动。用户数据（config.json、会话、时间线）不会被改动。",
+        "agg_pronto_manuale_linux": "从源码运行：自动应用仅适用于 Linux 软件包（TRILogos）。已校验的文件位于：\\n{cartella}\\n\\n关闭 TRILogos，将这些文件复制到软件包文件夹（不要改动 dati/），然后用 ./avvia_trilogos.sh 重新启动。",
         "agg_pronto_apri_cartella": "打开文件夹",
         "agg_conferma_ferma": "处理或引擎服务器正在运行：为应用更新将被停止。继续？",
         "agg_chiusura": "TRILogos 正在关闭以应用更新…",
         "agg_esito_ok": "已更新到 TRILogos {versione}。",
         "agg_esito_rollback": "更新未应用：已恢复版本 {vecchia}（{codice}）。",
         "agg_esito_errore": "更新未应用且恢复不完整（{codice}）。备份文件位于 Aggiornamenti\\。",
+        "agg_esito_errore_linux": "更新未应用且恢复不完整（{codice}）。备份文件位于 Aggiornamenti/。",
         "agg_esito_codice_attesa_timeout": "TRILogos 未按时关闭",
         "agg_esito_codice_staging_incompleta": "暂存文件夹缺少软件包文件",
         "agg_esito_codice_backup_fallito": "备份当前文件失败",
@@ -1351,6 +1486,7 @@ _AGG_TESTI = {
         "agg_err_tipo": "类型无效",
         "agg_err_fuori_limite": "超出范围",
         "agg_err_data": "日期无效",
+        "agg_err_piattaforma": "此平台没有可用软件包。",
     },
 }
 for _lingua_testi in TESTI:
@@ -1463,7 +1599,7 @@ class _RiquadroFinale:
         self.polo = Pill(header, testo=f"  {polo}  ", colore=colore)
         self.polo.pack(side="left")
         self.lbl_modello = tk.Label(header, text=descrizione, bg=PALETTE["pannello"],
-                                    fg=PALETTE["secondario"], font=("Segoe UI", 9))
+                                    fg=PALETTE["secondario"], font=(font_famiglia(), 9))
         self.lbl_modello.pack(side="left", padx=8)
         self.boxwrap = BoxArrotondato(master, altezza_righe=4)
         self.box = self.boxwrap.box
@@ -1481,7 +1617,7 @@ class _RiquadroFinale:
         """A11 rev. 7: le etichette RISPOSTA:/FORMULA: della zona C sono rese in
         grassetto (tag del tk.Text); nessun widget nuovo, copiabilità invariata."""
         try:
-            self.box.tag_configure("etichetta_finale", font=("Consolas", 10, "bold"))
+            self.box.tag_configure("etichetta_finale", font=(font_famiglia(True), 10, "bold"))
             for etichetta in ("RISPOSTA:", "FORMULA:"):
                 pos = "1.0"
                 while True:
@@ -1524,19 +1660,19 @@ class SplashByok(tk.Toplevel):
     # ---- costruzione ----
     def _costruisci(self):
         stile = ttk.Style(self)
-        stile.configure("Splash.TEntry", font=("Consolas", 10),
+        stile.configure("Splash.TEntry", font=(font_famiglia(True), 10),
                         fieldbackground=PALETTE["campo"], foreground=PALETTE["testo"],
                         insertcolor=PALETTE["testo"], bordercolor=PALETTE["bordo"],
                         lightcolor=PALETTE["bordo"], darkcolor=PALETTE["bordo"],
                         selectbackground=PALETTE["selectbackground"],
                         selectforeground=PALETTE["selectforeground"])
-        stile.configure("SplashPlaceholder.TEntry", font=("Consolas", 10),
+        stile.configure("SplashPlaceholder.TEntry", font=(font_famiglia(True), 10),
                         fieldbackground=PALETTE["campo"], foreground=PALETTE["secondario"],
                         insertcolor=PALETTE["testo"], bordercolor=PALETTE["bordo"],
                         lightcolor=PALETTE["bordo"], darkcolor=PALETTE["bordo"],
                         selectbackground=PALETTE["selectbackground"],
                         selectforeground=PALETTE["selectforeground"])
-        stile.configure("SplashDis.TEntry", font=("Consolas", 10),
+        stile.configure("SplashDis.TEntry", font=(font_famiglia(True), 10),
                         fieldbackground=PALETTE["campo"], foreground=PALETTE["secondario"],
                         insertcolor=PALETTE["secondario"], bordercolor=PALETTE["bordo"],
                         lightcolor=PALETTE["bordo"], darkcolor=PALETTE["bordo"],
@@ -1560,7 +1696,7 @@ class SplashByok(tk.Toplevel):
             (0, 0), window=self._corpo, anchor="nw")
         self._corpo_canvas.bind("<Configure>", self._corpo_resize)
         self._corpo.bind("<Configure>", self._corpo_scroll)
-        self._corpo_canvas.bind("<MouseWheel>", self._wheel_corpo)
+        _bind_rotella(self._corpo_canvas, self._wheel_corpo)
         self._corpo_sb.pack(side="right", fill="y")
         self._corpo_canvas.pack(fill="both", expand=True)
 
@@ -1574,7 +1710,7 @@ class SplashByok(tk.Toplevel):
 
         # esito operazioni (mai il valore della chiave)
         self._lbl_esito = tk.Label(self, text="", bg=PALETTE["sfondo"],
-                                   fg=PALETTE["secondario"], font=("Segoe UI", 9),
+                                   fg=PALETTE["secondario"], font=(font_famiglia(), 9),
                                    anchor="w", justify="left")
         self._lbl_esito.pack(fill="x", padx=14, pady=(2, 0))
 
@@ -1587,7 +1723,7 @@ class SplashByok(tk.Toplevel):
                        bg=PALETTE["sfondo"], fg=PALETTE["testo"],
                        activebackground=PALETTE["sfondo"], activeforeground=PALETTE["testo"],
                        selectcolor=PALETTE["campo"], highlightthickness=0,
-                       font=("Segoe UI", 10)).pack(side="left", padx=16)
+                       font=(font_famiglia(), 10)).pack(side="left", padx=16)
         PulsanteRotondo(fondo, testo="✖ Chiudi", comando=self._chiudi).pack(side="right")
 
     def _consiglio(self):
@@ -1598,16 +1734,20 @@ class SplashByok(tk.Toplevel):
                  bg=PALETTE["pannello"], fg=PALETTE["ambra"],
                  font=FONT_B).pack(anchor="w", padx=8, pady=(4, 0))
         tk.Label(cons.frame, text="il client locale più leggero e semplice: installalo e scarica il modello base con",
-                 bg=PALETTE["pannello"], fg=PALETTE["testo"], font=("Segoe UI", 9),
+                 bg=PALETTE["pannello"], fg=PALETTE["testo"], font=(font_famiglia(), 9),
                  wraplength=590, justify="left").pack(anchor="w", padx=8)
         tk.Label(cons.frame, text="ollama pull qwen2.5:3b", bg=PALETTE["campo"],
-                 fg=PALETTE["ambra"], font=("Consolas", 10), padx=8, pady=2).pack(anchor="w", padx=8, pady=2)
+                 fg=PALETTE["ambra"], font=(font_famiglia(True), 10), padx=8, pady=2).pack(anchor="w", padx=8, pady=2)
         info = LOCALI_INFO["ollama"]
         PulsanteRotondo(cons.frame, testo="🌐 Scarica Ollama", width=14,
                         comando=lambda: webbrowser.open(info["installer"])).pack(side="left", padx=8, pady=(2, 6))
-        tk.Label(cons.frame, text=f"oppure in PowerShell:  {info['winget']}",
+        if os.name == "nt":
+            _testo_inst = f"oppure in PowerShell:  {info['winget']}"
+        else:
+            _testo_inst = f"oppure nel terminale:  {info.get('comando_linux', '')}"
+        tk.Label(cons.frame, text=_testo_inst,
                  bg=PALETTE["pannello"], fg=PALETTE["secondario"],
-                 font=("Consolas", 9)).pack(side="left", padx=8, pady=(2, 6))
+                 font=(font_famiglia(True), 9)).pack(side="left", padx=8, pady=(2, 6))
 
     # ---- Primi passi: checklist a 4 voci con spunta automatica ----
     def _primi_passi(self):
@@ -1627,16 +1767,16 @@ class SplashByok(tk.Toplevel):
                               ("prima_domanda", "Fai la tua prima domanda")):
             riga = tk.Frame(f, bg=PALETTE["pannello"])
             spunta = tk.Label(riga, text="○", bg=PALETTE["pannello"],
-                              fg=PALETTE["secondario"], font=("Segoe UI", 11))
+                              fg=PALETTE["secondario"], font=(font_famiglia(), 11))
             spunta.pack(side="left", padx=(8, 0))
             tk.Label(riga, text=testo, bg=PALETTE["pannello"],
-                     fg=PALETTE["testo"], font=("Segoe UI", 9)).pack(side="left", padx=(4, 0))
+                     fg=PALETTE["testo"], font=(font_famiglia(), 9)).pack(side="left", padx=(4, 0))
             sugg = tk.Label(f, text="", bg=PALETTE["pannello"],
-                            fg=PALETTE["secondario"], font=("Consolas", 9),
+                            fg=PALETTE["secondario"], font=(font_famiglia(True), 9),
                             wraplength=560, justify="left")
             self._pp_righe[chiave] = {"spunta": spunta, "sugg": sugg, "riga": riga}
         self._pp_stato = tk.Label(f, text="", bg=PALETTE["pannello"],
-                                  fg=PALETTE["secondario"], font=("Segoe UI", 8))
+                                  fg=PALETTE["secondario"], font=(font_famiglia(), 8))
         self._aggiorna_primi_passi()
 
     def _stato_ollama(self):
@@ -1681,7 +1821,7 @@ class SplashByok(tk.Toplevel):
         self._pp_titolo.configure(
             text="✓ Primi passi — tutto pronto!" if tutte else "✓ Primi passi")
         suggerimenti = {
-            "ollama": "Installa: ollama.com/download  o  winget install Ollama.Ollama",
+            "ollama": _suggerimento_installazione("ollama", LOCALI_INFO["ollama"]),
             "modello": "comando: ollama pull qwen2.5:3b",
             "voci": "",
             "prima_domanda": "",
@@ -1721,7 +1861,7 @@ class SplashByok(tk.Toplevel):
                  fg=PALETTE["ambra"], font=FONT_B).pack(anchor="w", padx=16, pady=(6, 2))
         tk.Label(self._corpo, text="le chiavi restano solo su questo computer (file .env, mai nel repository)",
                  bg=PALETTE["sfondo"], fg=PALETTE["secondario"],
-                 font=("Segoe UI", 9)).pack(anchor="w", padx=16)
+                 font=(font_famiglia(), 9)).pack(anchor="w", padx=16)
         for nome, env, base, link in CLIENTI_CLOUD:
             self._riquadro_cliente(nome, base, tipo="cloud", link=link)
 
@@ -1752,7 +1892,7 @@ class SplashByok(tk.Toplevel):
         if not custom:
             tk.Label(self._contenitore_custom, text="(nessun client personalizzato: aggiungine uno qui sotto)",
                      bg=PALETTE["sfondo"], fg=PALETTE["secondario"],
-                     font=("Segoe UI", 9)).pack(anchor="w", padx=16, pady=2)
+                     font=(font_famiglia(), 9)).pack(anchor="w", padx=16, pady=2)
             return
         for c in custom:
             self._riquadro_cliente(c["nome"], c.get("base_url", ""), tipo="custom")
@@ -1767,20 +1907,20 @@ class SplashByok(tk.Toplevel):
         riga1 = tk.Frame(f, bg=PALETTE["pannello"])
         riga1.pack(fill="x", padx=8, pady=(4, 0))
         dot = tk.Label(riga1, text="●", bg=PALETTE["pannello"],
-                       font=("Segoe UI", 12), fg=PALETTE["secondario"])
+                       font=(font_famiglia(), 12), fg=PALETTE["secondario"])
         dot.pack(side="left")
         tk.Label(riga1, text=nome, bg=PALETTE["pannello"], fg=PALETTE["testo"],
                  font=FONT_B).pack(side="left", padx=6)
         lbl_stato = tk.Label(riga1, text="· Non connesso", bg=PALETTE["pannello"],
-                             fg=PALETTE["secondario"], font=("Segoe UI", 9))
+                             fg=PALETTE["secondario"], font=(font_famiglia(), 9))
         lbl_stato.pack(side="left")
         lbl_badge = tk.Label(riga1, text="", bg=PALETTE["pannello"],
-                             font=("Segoe UI", 9, "bold"))
+                             font=(font_famiglia(), 9, "bold"))
         lbl_badge.pack(side="left", padx=8)
         riga2 = tk.Frame(f, bg=PALETTE["pannello"])
         riga2.pack(fill="x", padx=8, pady=(2, 0))
         riga2.grid_columnconfigure(0, weight=1)
-        entry = ttk.Entry(riga2, font=("Consolas", 10), style="Splash.TEntry")
+        entry = ttk.Entry(riga2, font=(font_famiglia(True), 10), style="Splash.TEntry")
         entry.grid(row=0, column=0, sticky="we")
         btn_salva = None
         btn_dis = None
@@ -1805,7 +1945,7 @@ class SplashByok(tk.Toplevel):
                                            comando=lambda u=link: webbrowser.open(u))
                 btn_link.grid(row=0, column=3, padx=(2, 0))
         lbl_info = tk.Label(f, text="", bg=PALETTE["pannello"],
-                            fg=PALETTE["secondario"], font=("Segoe UI", 9),
+                            fg=PALETTE["secondario"], font=(font_famiglia(), 9),
                             wraplength=590, justify="left")
         lbl_info.pack(fill="x", padx=8, pady=(2, 4))
         self._righe[nome] = {"riq": riq, "dot": dot, "stato": lbl_stato,
@@ -1887,7 +2027,7 @@ class SplashByok(tk.Toplevel):
                 self._set_connesso(nome, False)
                 riga["badge"].configure(text="Non installato", fg=PALETTE["rosso"])
                 riga["info"].configure(text="Non installato. Due modi:", fg=PALETTE["secondario"])
-                self._istruzioni_installazione(riga, st)
+                self._istruzioni_installazione(riga, st, nome)
         oc = esiti.get("opencode")
         if oc and "opencode" in self._righe:
             self._set_connesso("opencode", oc.get("stato") == "connesso")
@@ -1902,9 +2042,10 @@ class SplashByok(tk.Toplevel):
         self._ultimi_esiti = esiti
         self._aggiorna_primi_passi()
 
-    def _istruzioni_installazione(self, riga, st):
+    def _istruzioni_installazione(self, riga, st, nome=""):
         """Due vie di installazione in italiano: installer desktop (link) e
-        PowerShell (winget). Il blocco viene ricreato a ogni rilevamento."""
+        PowerShell/winget su Windows (invariato); su Linux comando terminale
+        o link (helper _suggerimento_installazione). Ricreato a ogni rilevamento."""
         if riga["blocco"] is not None:
             try:
                 riga["blocco"].destroy()
@@ -1914,8 +2055,12 @@ class SplashByok(tk.Toplevel):
         blocco.pack(fill="x", padx=8, pady=(0, 4))
         PulsanteRotondo(blocco, testo="🌐 Scarica l'installer", width=14,
                         comando=lambda u=st["installer"]: webbrowser.open(u)).pack(side="left", padx=(0, 6))
-        tk.Label(blocco, text=f"PowerShell:  {st['winget']}", bg=PALETTE["pannello"],
-                 fg=PALETTE["secondario"], font=("Consolas", 9)).pack(side="left")
+        if os.name == "nt":
+            _testo_inst = f"PowerShell:  {st['winget']}"
+        else:
+            _testo_inst = _suggerimento_installazione(nome, st)
+        tk.Label(blocco, text=_testo_inst, bg=PALETTE["pannello"],
+                 fg=PALETTE["secondario"], font=(font_famiglia(True), 9)).pack(side="left")
         riga["blocco"] = blocco
 
     # ---- stato / spunta ----
@@ -2023,8 +2168,8 @@ class SplashByok(tk.Toplevel):
 
         def campo(riga, label, default=""):
             tk.Label(griglia, text=label, bg=PALETTE["pannello"], fg=PALETTE["testo"],
-                     font=("Segoe UI", 9)).grid(row=riga, column=0, sticky="w", pady=1)
-            e = ttk.Entry(griglia, font=("Consolas", 10), style="Splash.TEntry", width=30)
+                     font=(font_famiglia(), 9)).grid(row=riga, column=0, sticky="w", pady=1)
+            e = ttk.Entry(griglia, font=(font_famiglia(True), 10), style="Splash.TEntry", width=30)
             if default:
                 e.insert(0, default)
             e.grid(row=riga, column=1, sticky="we", padx=4, pady=1)
@@ -2038,7 +2183,7 @@ class SplashByok(tk.Toplevel):
                         comando=self._aggiungi_custom).pack(side="left", padx=8, pady=(4, 6))
         tk.Label(f, text="il nuovo client compare subito qui sopra e nei menu di LLM1/LLM2/LLM3",
                  bg=PALETTE["pannello"], fg=PALETTE["secondario"],
-                 font=("Segoe UI", 9)).pack(side="left", padx=4, pady=(4, 6))
+                 font=(font_famiglia(), 9)).pack(side="left", padx=4, pady=(4, 6))
 
     def _aggiungi_custom(self):
         nome = self._form_nome.get().strip()
@@ -2074,7 +2219,7 @@ class SplashByok(tk.Toplevel):
             0, 0, self._corpo.winfo_reqwidth(), self._corpo.winfo_reqheight()))
         for w in _discendenti(self._corpo):
             if w is not self._corpo_canvas:
-                w.bind("<MouseWheel>", self._wheel_corpo)
+                _bind_rotella(w, self._wheel_corpo)
 
     def _corpo_resize(self, e=None):
         lar = self._corpo_canvas.winfo_width()
@@ -2083,7 +2228,7 @@ class SplashByok(tk.Toplevel):
         self._corpo_canvas.itemconfigure(self._corpo_item, width=max(10, lar - 4))
 
     def _wheel_corpo(self, e):
-        self._corpo_canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
+        self._corpo_canvas.yview_scroll(_rotella(e), "units")
         return "break"
 
     def _chiudi(self):
@@ -2131,7 +2276,7 @@ class FinestraAvvioGuidato(tk.Toplevel):
         tk.Label(header, text=self._t("motore_titolo"), bg=PALETTE["sfondo"],
                  fg=PALETTE["ambra"], font=FONT_H).pack(side="left", padx=10)
         self._lbl_hw = tk.Label(self, text=self._t("motore_attesa"), bg=PALETTE["sfondo"],
-                                fg=PALETTE["secondario"], font=("Segoe UI", 10),
+                                fg=PALETTE["secondario"], font=(font_famiglia(), 10),
                                 anchor="w", justify="left")
         self._lbl_hw.pack(fill="x", padx=14, pady=(2, 6))
         # B2g: modalita' pulita PRIMA delle proposte modelli (proposta + misura)
@@ -2140,7 +2285,7 @@ class FinestraAvvioGuidato(tk.Toplevel):
         PulsanteRotondo(barra_pul, testo=self._t("pul_pulsante"),
                         comando=self._apri_pulizia).pack(side="left")
         self._lbl_pul = tk.Label(barra_pul, text="", bg=PALETTE["sfondo"],
-                                 fg=PALETTE["verde"], font=("Segoe UI", 9))
+                                 fg=PALETTE["verde"], font=(font_famiglia(), 9))
         self._lbl_pul.pack(side="left", padx=8)
         tk.Label(self, text=self._t("motore_proposti"), bg=PALETTE["sfondo"],
                  fg=PALETTE["testo"], font=FONT_B, anchor="w").pack(fill="x", padx=14)
@@ -2148,7 +2293,7 @@ class FinestraAvvioGuidato(tk.Toplevel):
         self._corpo.pack(fill="both", expand=True, padx=14, pady=4)
         # download: stato + barra + annulla
         self._lbl_prog = tk.Label(self, text="", bg=PALETTE["sfondo"],
-                                  fg=PALETTE["ambra"], font=("Consolas", 9),
+                                  fg=PALETTE["ambra"], font=(font_famiglia(True), 9),
                                   anchor="w", justify="left")
         self._lbl_prog.pack(fill="x", padx=14)
         self._barra = tk.Canvas(self, height=14, bg=PALETTE["campo"],
@@ -2157,7 +2302,7 @@ class FinestraAvvioGuidato(tk.Toplevel):
         self._barra_pieno = self._barra.create_rectangle(
             0, 0, 0, 14, fill=PALETTE["ambra"], outline="")
         self._lbl_pronto = tk.Label(self, text="", bg=PALETTE["sfondo"],
-                                    fg=PALETTE["verde"], font=("Segoe UI", 10, "bold"),
+                                    fg=PALETTE["verde"], font=(font_famiglia(), 10, "bold"),
                                     anchor="w", justify="left")
         self._lbl_pronto.pack(fill="x", padx=14)
         fondo = tk.Frame(self, bg=PALETTE["sfondo"])
@@ -2232,7 +2377,7 @@ class FinestraAvvioGuidato(tk.Toplevel):
                  self._t("cat_input"), self._t("cat_output"), self._t("cat_licenza")),
                 larghezze):
             tk.Label(intest, text=testo, bg=PALETTE["sfondo"],
-                     fg=PALETTE["secondario"], font=("Segoe UI", 8, "bold"),
+                     fg=PALETTE["secondario"], font=(font_famiglia(), 8, "bold"),
                      width=larghezza, anchor="w").pack(side="left")
         for v in voci:
             riga = tk.Frame(self._corpo, bg=PALETTE["pannello"])
@@ -2252,10 +2397,10 @@ class FinestraAvvioGuidato(tk.Toplevel):
                     (nome, dim, v.fascia, ", ".join(v.input), ", ".join(v.output),
                      v.licenza), larghezze):
                 tk.Label(riga, text=testo, bg=PALETTE["pannello"], fg=PALETTE["testo"],
-                         font=("Segoe UI", 8), width=larghezza,
+                         font=(font_famiglia(), 8), width=larghezza,
                          anchor="w").pack(side="left")
             stato = tk.Label(riga, text="", bg=PALETTE["pannello"],
-                             font=("Segoe UI", 8, "bold"))
+                             font=(font_famiglia(), 8, "bold"))
             stato.pack(side="left", padx=2)
             if installato:
                 stato.configure(text=self._t("cat_installato"), fg=PALETTE["verde"])
@@ -2422,7 +2567,7 @@ class FinestraPulizia(tk.Toplevel):
         tk.Label(header, text=self._t("pul_titolo"), bg=PALETTE["sfondo"],
                  fg=PALETTE["ambra"], font=FONT_H).pack(side="left", padx=10)
         tk.Label(self, text=self._t("pul_spiega"), bg=PALETTE["sfondo"],
-                 fg=PALETTE["secondario"], font=("Segoe UI", 9),
+                 fg=PALETTE["secondario"], font=(font_famiglia(), 9),
                  anchor="w", justify="left", wraplength=680).pack(fill="x", padx=14)
         # P1-B (collaudo B2rev): lista processi in canvas scrollabile, cosi' i
         # pulsanti inferiori restano sempre raggiungibili con molte righe.
@@ -2445,15 +2590,14 @@ class FinestraPulizia(tk.Toplevel):
             "<Configure>",
             lambda e: self._canvas_corpo.itemconfigure(
                 self._win_corpo, width=e.width))
-        self._canvas_corpo.bind(
-            "<MouseWheel>",
-            lambda e: self._canvas_corpo.yview_scroll(
-                -1 if e.delta > 0 else 1, "units"))
+        _bind_rotella(
+            self._canvas_corpo,
+            lambda e: self._canvas_corpo.yview_scroll(_rotella(e), "units"))
         self._lbl_guadagno = tk.Label(self, text="", bg=PALETTE["sfondo"],
                                       fg=PALETTE["ambra"], font=FONT_B, anchor="w")
         self._lbl_guadagno.pack(fill="x", padx=14)
         self._lbl_esito = tk.Label(self, text="", bg=PALETTE["sfondo"],
-                                   fg=PALETTE["verde"], font=("Segoe UI", 9),
+                                   fg=PALETTE["verde"], font=(font_famiglia(), 9),
                                    anchor="w", justify="left", wraplength=680)
         self._lbl_esito.pack(fill="x", padx=14)
         self._lbl_reale = tk.Label(self, text="", bg=PALETTE["sfondo"],
@@ -2494,7 +2638,7 @@ class FinestraPulizia(tk.Toplevel):
         if not dati["processi"]:
             tk.Label(self._corpo, text=self._t("pul_nessun_proc"),
                      bg=PALETTE["sfondo"], fg=PALETTE["secondario"],
-                     font=("Segoe UI", 9)).pack(anchor="w")
+                     font=(font_famiglia(), 9)).pack(anchor="w")
             return
         for voce in dati["processi"]:
             self._voci[voce["pid"]] = voce
@@ -2521,16 +2665,16 @@ class FinestraPulizia(tk.Toplevel):
             if voce["protetto"]:
                 testo += f" · {self._t('pul_protetto')}: {voce['motivo']}"
             lbl = tk.Label(riga, text=testo, bg=PALETTE["pannello"], fg=PALETTE["testo"],
-                           font=("Segoe UI", 9), anchor="w", justify="left")
+                           font=(font_famiglia(), 9), anchor="w", justify="left")
             lbl.pack(side="left", fill="x", expand=True, padx=6, pady=3)
             # P4-3: la rotella sopra le righe deve scorrere la lista
             for w in (riga, casella, lbl):
-                w.bind("<MouseWheel>", self._wheel_corpo)
+                _bind_rotella(w, self._wheel_corpo)
         self._aggiorna_guadagno()
 
     def _wheel_corpo(self, e):
         """P4-3: scroll della lista processi con la rotella."""
-        self._canvas_corpo.yview_scroll(-1 if e.delta > 0 else 1, "units")
+        self._canvas_corpo.yview_scroll(_rotella(e), "units")
         return "break"
 
     def _aggiorna_guadagno(self):
@@ -2620,7 +2764,7 @@ class FinestraAgenti(tk.Toplevel):
         tk.Label(self, text=titolo, bg=PALETTE["sfondo"], fg=PALETTE["secondario"],
                  font=FONT_B, anchor="w").pack(fill="x", padx=14, pady=(6, 0))
         t = tk.Text(self, height=righe, bg=PALETTE["campo"], fg=PALETTE["testo"],
-                    wrap="word", font=("Consolas", 9), relief="flat",
+                    wrap="word", font=(font_famiglia(True), 9), relief="flat",
                     insertwidth=0, highlightthickness=0)
         t.pack(fill="both", expand=True, padx=14)
         t.bind("<Key>", lambda e: "break")  # sola lettura: digitazione bloccata
@@ -2826,12 +2970,7 @@ class TrilogoApp(Finestra):
         self._costruisci()
         if _avviso_timeout:
             self.stato(_avviso_timeout)
-        try:
-            _percorso_ico = percorsi.resource_path("icona_trilogos.ico")
-            self.iconbitmap(bitmap=_percorso_ico)
-            self.iconbitmap(default=_percorso_ico)
-        except Exception:
-            pass
+        _imposta_icona(self)
         self._coda_ui = queue.Queue()
         self.after(50, self._sonda_ui)
         self._applica_lingua()
@@ -3095,7 +3234,7 @@ class TrilogoApp(Finestra):
         for polo, modello in voci:
             if not os.path.isfile(modello.percorso):
                 problemi.append(f"{polo}: modello mancante "
-                                f"({os.path.basename(modello.percorso)})")
+                                f"({_nome_file_modello(modello.percorso)})")
         if not problemi:
             return True
         avviso = ("⚠ motore interno non disponibile (" + "; ".join(problemi)
@@ -3324,11 +3463,11 @@ class TrilogoApp(Finestra):
         # frame interno sono canvas/combobox: l'evento non risale da solo)
         self._quadro_interno.bind("<Configure>", self._aggiorna_scroll_quadro)
         self._quadro_canvas.bind("<Configure>", self._allarga_quadro)
-        self._quadro_canvas.bind("<MouseWheel>", self._wheel_quadro)
+        _bind_rotella(self._quadro_canvas, self._wheel_quadro)
         # P4-1: ricalcolo dopo il primo layout (con 13 pulsanti serve la scrollbar)
         self.after(400, self._adatta_quadri)
         for w in _discendenti(self._quadro_interno):
-            w.bind("<MouseWheel>", self._wheel_quadro)
+            _bind_rotella(w, self._wheel_quadro)
 
         # Riquadri 2-4 — LLM1/LLM2/LLM3 (325px ciascuno, Colonna LabGUI dentro wrapper)
         self._wr_a = RiquadroRotondo(self._zona_b.frame)
@@ -3372,13 +3511,13 @@ class TrilogoApp(Finestra):
         # NON vengono disegnati da Tk su Windows. I due widget vivono quindi come
         # figli della FINESTRA (root), ancorati in basso a destra dentro la barra.
         self._lbl_perimetro = tk.Label(self, text="", bg=PALETTE["pannello"],
-                                       fg=PALETTE["secondario"], font=("Segoe UI", 9), padx=6)
+                                       fg=PALETTE["secondario"], font=(font_famiglia(), 9), padx=6)
         self._lbl_perimetro.place(relx=1.0, rely=1.0, anchor="se", x=-104, y=-4)
         # B2g rev.: pulsante compatto "🧹 Pulisci HW" sempre visibile in status bar
         self._btn_pul_status = tk.Label(
             self, text=TESTI[self.lingua]["pul_pulsante_breve"],
             bg=PALETTE["pannello"], fg=PALETTE["ambra"],
-            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=4)
+            font=(font_famiglia(), 8, "bold"), cursor="hand2", padx=4)
         self._btn_pul_status.place(relx=1.0, rely=1.0, anchor="se", x=-6, y=-4)
         # N47 (06/10/2026): click = PULIZIA RAPIDA (conferma secca); la lista
         # completa resta dalla finestra Opzioni e dalla guidata.
@@ -3448,7 +3587,7 @@ class TrilogoApp(Finestra):
         visibile (a 1200×862 niente scroll: layout invariato)."""
         if not self._quadro_sb.winfo_ismapped():
             return "break"
-        self._quadro_canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
+        self._quadro_canvas.yview_scroll(_rotella(e), "units")
         return "break"
 
     # ---- lingua ----
@@ -3959,7 +4098,7 @@ class TrilogoApp(Finestra):
                 continue
             if isinstance(modello, _motore.ModelloMotore):
                 # B2f: anche i modelli del motore lenti si scaldano (avvio server)
-                breve = os.path.basename(modello.percorso)[:-5]
+                breve = _nome_file_modello(modello.percorso)[:-5]
                 if not _modello_lento(breve) or breve in self._warmup:
                     continue
                 candidati.append((polo, modello, breve))
@@ -4554,7 +4693,7 @@ class TrilogoApp(Finestra):
 
         lista = tk.Text(fin, height=7, bg="#232429", fg=PALETTE["testo"], relief="flat",
                         highlightthickness=1, highlightbackground=PALETTE["bordo"],
-                        font=("Consolas", 9), selectbackground=PALETTE["selectbackground"],
+                        font=(font_famiglia(True), 9), selectbackground=PALETTE["selectbackground"],
                         selectforeground=PALETTE["selectforeground"])
         lista.pack(fill="x", padx=8, pady=6)
         self._aggiorna_lista_clienti(lista)
@@ -4710,7 +4849,8 @@ class TrilogoApp(Finestra):
     def _worker_controllo_aggiornamenti(self):
         """Worker demone: chiama il modulo puro e torna sul thread UI."""
         try:
-            esito = controlla_aggiornamenti(VERSIONE)
+            esito = controlla_aggiornamenti(
+                VERSIONE, piattaforma=piattaforma_pacchetto())
         except Exception as e:
             esito = EsitoControllo(STATO_ERRORE_RETE, VERSIONE, messaggio=str(e))
         self._ui(self._esito_controllo_aggiornamenti, esito)
@@ -4727,6 +4867,11 @@ class TrilogoApp(Finestra):
             remota = esito.info.versione if esito.info is not None else "?"
             self._agg_mostra_stato(t["agg_stato_locale_piu_recente"].format(
                 locale=VERSIONE, remota=remota))
+            return
+        if esito.stato == STATO_PACCHETTO_ASSENTE:
+            remota = esito.info.versione if esito.info is not None else "?"
+            self._agg_mostra_stato(t["agg_stato_pacchetto_assente"].format(
+                versione=remota))
             return
         if esito.stato == STATO_DISPONIBILE and esito.info is not None:
             self._agg_mostra_stato(t["agg_stato_disponibile"].format(
@@ -4775,6 +4920,7 @@ class TrilogoApp(Finestra):
         su «Scarica»."""
         self._agg_pulisci_finestra("_win_dettaglio_agg")
         t = TESTI[self.lingua]
+        pacchetto = _pacchetto_agg(info)
         win = tk.Toplevel(self)
         self._win_dettaglio_agg = win
         win.title(t["agg_dettaglio_titolo"])
@@ -4804,29 +4950,30 @@ class TrilogoApp(Finestra):
 
         testo_dettaglio = t["agg_dettaglio"].format(
             nuova=info.versione, locale=VERSIONE, data=info.data,
-            dimensione=formatta_dimensione(info.dimensione, self.lingua),
-            byte=info.dimensione, note=info.note)
+            dimensione=formatta_dimensione(pacchetto.dimensione, self.lingua),
+            byte=pacchetto.dimensione, note=info.note)
         self._txt_dettaglio_agg = tk.Text(
             win, height=8, bg=PALETTE["campo"], fg=PALETTE["testo"],
-            font=("Consolas", 9), relief="flat", wrap="word", padx=8, pady=6)
+            font=(font_famiglia(True), 9), relief="flat", wrap="word", padx=8, pady=6)
         self._txt_dettaglio_agg.insert("1.0", testo_dettaglio)
         self._txt_dettaglio_agg.configure(state="disabled")
         self._txt_dettaglio_agg.pack(fill="both", expand=True, padx=10,
                                      pady=(10, 4))
 
         tk.Label(win, text=t["agg_impronta"], bg=PALETTE["sfondo"],
-                 fg=PALETTE["secondario"], font=("Segoe UI", 9)).pack(
+                 fg=PALETTE["secondario"], font=(font_famiglia(), 9)).pack(
             anchor="w", padx=10)
         self._txt_sha_agg = tk.Text(
             win, height=3, bg=PALETTE["campo"], fg=PALETTE["testo"],
-            font=("Consolas", 9), relief="flat", wrap="char", padx=8, pady=4)
-        self._txt_sha_agg.insert("1.0", info.sha256)
+            font=(font_famiglia(True), 9), relief="flat", wrap="char", padx=8, pady=4)
+        self._txt_sha_agg.insert("1.0", pacchetto.sha256)
         self._txt_sha_agg.configure(state="disabled")
         self._txt_sha_agg.pack(fill="x", padx=10, pady=(0, 4))
 
         self._lbl_rete_agg = ttk.Label(
             win, text=t["agg_rete_avviso"].format(
-                url=info.pacchetto, riserva=info.pacchetto_riserva),
+                url=pacchetto.pacchetto,
+                riserva=pacchetto.pacchetto_riserva),
             wraplength=600, justify="left", background=PALETTE["sfondo"],
             foreground=PALETTE["secondario"])
         self._lbl_rete_agg.pack(anchor="w", fill="x", padx=10, pady=(4, 4))
@@ -4870,7 +5017,7 @@ class TrilogoApp(Finestra):
         self._lbl_progresso_agg.pack(anchor="w", padx=12, pady=(12, 4))
         self._barra_progresso_agg = ttk.Progressbar(
             win, orient="horizontal", mode="determinate",
-            maximum=max(1, int(info.dimensione)), value=0)
+            maximum=max(1, int(_pacchetto_agg(info).dimensione)), value=0)
         self._barra_progresso_agg.pack(fill="x", padx=12, pady=4)
         self._btn_annulla_download_agg = PulsanteRotondo(
             win, testo=t["agg_annulla_download"],
@@ -4892,11 +5039,14 @@ class TrilogoApp(Finestra):
             def on_sorgente(indice, url):
                 self._ui(self._agg_sorgente, indice, url)
 
+            piattaforma = piattaforma_pacchetto()
             esito = scarica_aggiornamento(
                 info, cartella, progress=progress, cancel=cancel,
-                on_sorgente=on_sorgente)
+                on_sorgente=on_sorgente, piattaforma=piattaforma)
             self._ui(self._agg_estrazione)
-            staging = estrai_pacchetto(esito.percorso, cartella / info.versione)
+            staging = estrai_pacchetto(
+                esito.percorso, cartella / info.versione,
+                piattaforma=piattaforma)
             self._ui(self._agg_pronto, info, esito, staging)
         except AggiornamentoAnnullato:
             self._ui(self._agg_annullato)
@@ -4987,12 +5137,13 @@ class TrilogoApp(Finestra):
                 pass
 
     def _apri_pronto_aggiornamento(self, info, esito_download, staging):
-        """Dialogo «Aggiornamento pronto»: nel portable (in_eseguibile e
-        Windows) «Annulla» / «Riavvia e aggiorna»; da sorgente istruzioni
-        guidate con «Apri cartella» / «Chiudi»."""
+        """Dialogo «Aggiornamento pronto»: nel bundle (in_eseguibile) «Annulla» /
+        «Riavvia e aggiorna» con testo Windows o Linux; da sorgente istruzioni
+        guidate con «Apri cartella» / «Chiudi» (variante piattaforma)."""
         self._agg_pulisci_finestra("_win_pronto_agg")
         t = TESTI[self.lingua]
-        portable = in_eseguibile() and os.name == "nt"
+        portable = in_eseguibile()
+        linux = piattaforma_pacchetto() == PIATTAFORMA_LINUX
         win = tk.Toplevel(self)
         self._win_pronto_agg = win
         win.title(t["agg_pronto_titolo"])
@@ -5021,14 +5172,21 @@ class TrilogoApp(Finestra):
                 comando=lambda i=info, e=esito_download, s=staging:
                     self._applica_aggiornamento(i, e, s))
             self._btn_riavvia_agg.pack(side="right", padx=4, pady=4)
-            backup_nome = "Aggiornamenti\\" + nome_backup(
-                VERSIONE, datetime.datetime.now())
-            testo = t["agg_pronto_testo"].format(
-                nuova=info.versione, versione=info.versione,
-                backup=backup_nome)
+            if linux:
+                backup_nome = "Aggiornamenti/" + nome_backup(
+                    VERSIONE, datetime.datetime.now())
+                testo = t["agg_pronto_testo_linux"].format(
+                    nuova=info.versione, versione=info.versione,
+                    backup=backup_nome)
+            else:
+                backup_nome = "Aggiornamenti\\" + nome_backup(
+                    VERSIONE, datetime.datetime.now())
+                testo = t["agg_pronto_testo"].format(
+                    nuova=info.versione, versione=info.versione,
+                    backup=backup_nome)
             self._txt_pronto_agg = tk.Text(
                 win, height=9, bg=PALETTE["campo"], fg=PALETTE["testo"],
-                font=("Segoe UI", 9), relief="flat", wrap="word", padx=8,
+                font=(font_famiglia(), 9), relief="flat", wrap="word", padx=8,
                 pady=6)
             self._txt_pronto_agg.insert("1.0", testo)
             self._txt_pronto_agg.configure(state="disabled")
@@ -5056,10 +5214,12 @@ class TrilogoApp(Finestra):
             self._btn_chiudi_pronto_agg = PulsanteRotondo(
                 barra, testo=t["agg_chiudi"], comando=chiudi)
             self._btn_chiudi_pronto_agg.pack(side="right", padx=4, pady=4)
-            testo = t["agg_pronto_manuale"].format(cartella=str(staging))
+            chiave_manuale = ("agg_pronto_manuale_linux" if linux
+                              else "agg_pronto_manuale")
+            testo = t[chiave_manuale].format(cartella=str(staging))
             self._txt_pronto_agg = tk.Text(
                 win, height=9, bg=PALETTE["campo"], fg=PALETTE["testo"],
-                font=("Segoe UI", 9), relief="flat", wrap="word", padx=8,
+                font=(font_famiglia(), 9), relief="flat", wrap="word", padx=8,
                 pady=6)
             self._txt_pronto_agg.insert("1.0", testo)
             self._txt_pronto_agg.configure(state="disabled")
@@ -5076,8 +5236,7 @@ class TrilogoApp(Finestra):
     def _apri_cartella_aggiornamento(self, cartella):
         """Apre la cartella di staging nel file manager (avvio da sorgente)."""
         try:
-            os.startfile(str(cartella))
-            return True
+            return bool(_apri_nel_file_manager(cartella))
         except Exception as e:
             try:
                 messagebox.showerror(TESTI[self.lingua]["agg_titolo"], str(e),
@@ -5087,11 +5246,14 @@ class TrilogoApp(Finestra):
             return False
 
     def _applica_aggiornamento(self, info, esito_download, staging):
-        """«Riavvia e aggiorna» (solo portable): conferma se busy/motore
-        attivo, verifica lo staging, prepara e avvia lo script .cmd, poi
-        chiude l'app (lo script attende l'uscita di TRILogos.exe)."""
+        """«Riavvia e aggiorna» (solo bundle): conferma se busy/motore
+        attivo, verifica lo staging, prepara e avvia lo script (.cmd su
+        Windows, .sh su Linux), poi chiude l'app (lo script attende l'uscita
+        di TRILogos.exe / del bundle TRILogos)."""
         t = TESTI[self.lingua]
         staging = Path(staging)
+        piattaforma = piattaforma_pacchetto()
+        linux = piattaforma == PIATTAFORMA_LINUX
         elaborazione = bool(self._busy)
         try:
             motore_attivo = bool(_motore.runner_llama.attivo())
@@ -5101,7 +5263,7 @@ class TrilogoApp(Finestra):
             if not messagebox.askyesno(t["agg_titolo"], t["agg_conferma_ferma"],
                                        parent=self):
                 return
-        mancanti = [nome for nome in FILE_ATTESI
+        mancanti = [nome for nome in file_attesi_piattaforma(piattaforma)
                     if not (staging / nome).is_file()]
         if mancanti:
             messagebox.showerror(
@@ -5123,7 +5285,7 @@ class TrilogoApp(Finestra):
         cartella = _agg.cartella_aggiornamenti()
         vecchia = VERSIONE
         backup = cartella / nome_backup(vecchia, datetime.datetime.now())
-        script = cartella / NOME_SCRIPT
+        script = cartella / nome_script(piattaforma)
         esito_path = cartella / NOME_ESITO
         log_path = cartella / NOME_LOG
         zip_path = Path(esito_download.percorso)
@@ -5132,18 +5294,29 @@ class TrilogoApp(Finestra):
             "TL_STAGING": str(staging),
             "TL_TARGET": str(target),
             "TL_BACKUP": str(backup),
-            "TL_ZIP": str(zip_path),
-            "TL_EXE": str(Path(target) / "TRILogos.exe"),
             "TL_LOG": str(log_path),
             "TL_ESITO": str(esito_path),
             "TL_VERSIONE": info.versione,
             "TL_VECCHIA": vecchia,
         }
+        if linux:
+            ambiente.update({
+                "TL_TAR": str(zip_path),
+                "TL_EXE": str(Path(target) / "avvia_trilogos.sh"),
+                "TL_PID": str(os.getpid()),
+                "TL_PID_GENITORE": str(os.getppid()),
+            })
+        else:
+            ambiente.update({
+                "TL_ZIP": str(zip_path),
+                "TL_EXE": str(Path(target) / "TRILogos.exe"),
+            })
         try:
             prepara_script_aggiornamento(
                 staging, Path(target), backup, zip_path, script,
-                esito_path, log_path)
-            avvia_script_aggiornamento(script, ambiente, Path(target))
+                esito_path, log_path, piattaforma=piattaforma)
+            avvia_script_aggiornamento(
+                script, ambiente, Path(target), piattaforma=piattaforma)
         except Exception as e:
             try:
                 Path(script).unlink(missing_ok=True)
@@ -5201,7 +5374,10 @@ class TrilogoApp(Finestra):
             except Exception:
                 pass
         else:
-            messaggio = t["agg_esito_errore"].format(codice=codice)
+            chiave_errore = ("agg_esito_errore_linux"
+                             if piattaforma_pacchetto() == PIATTAFORMA_LINUX
+                             else "agg_esito_errore")
+            messaggio = t[chiave_errore].format(codice=codice)
             try:
                 messagebox.showerror(titolo, messaggio, parent=self)
             except Exception:
@@ -5349,7 +5525,7 @@ class TrilogoApp(Finestra):
             "o dal file .env al momento dell'uso. I client LOCALI (Ollama, LM Studio,\n"
             "Jan) non richiedono chiavi: basta avviare il rispettivo server.\n"
         )
-        txt = Text(win, bg=PALETTE["campo"], fg=PALETTE["testo"], font=("Consolas", 9),
+        txt = Text(win, bg=PALETTE["campo"], fg=PALETTE["testo"], font=(font_famiglia(True), 9),
                    relief="flat", padx=8, pady=8, wrap="word")
         txt.insert("1.0", testo)
         txt.configure(state="disabled")
