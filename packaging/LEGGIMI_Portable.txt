@@ -1,0 +1,93 @@
+TRILogos 3.2.0 - PORTABLE Windows (win64)
+=========================================
+
+AVVIO
+  - Estrai tutto il contenuto dello ZIP in una cartella qualsiasi
+    (es. C:\TRILogos).
+  - Doppio clic su TRILogos.exe: nessuna installazione, nessun permesso di
+    amministratore, nessuna voce nel registro di Windows.
+  - Se Windows mostra SmartScreen e' perche' l'eseguibile non e' firmato:
+    scegli "Ulteriori informazioni" -> "Esegui comunque".
+  - Il primo avvio del pacchetto onefile puo' richiedere qualche secondo in
+    piu' (estrazione interna in %TEMP%); gli avvii successivi sono piu' rapidi.
+  - Nella cartella trovi: TRILogos.exe, README.md, TUTORIAL.md,
+    TUTORIAL_EN.md, CHANGELOG.md, LICENSE, icona_trilogos.ico,
+    LEGGIMI_Portable.txt, config.json.
+
+REQUISITI
+  - Windows 10/11 a 64 bit.
+  - Connessione solo su richiesta esplicita: download dei modelli del motore
+    interno, controllo/aggiornamento di TRILogos, client cloud configurati.
+  - Per i modelli locali via Ollama: installa Ollama (https://ollama.com) e
+    scarica un modello, es. "ollama pull qwen2.5:3b" (consigliato al primo
+    avvio).
+
+MOTORE INTERNO vs CLIENT ESTERNI
+  - Client esterni (nessun backend da installare): Ollama, LM Studio, Jan,
+    OpenAI/Anthropic (BYOK) e client personalizzati.
+  - Motore interno (llama.cpp): TRILogos non include llama-server nel
+    pacchetto. Installa llama.cpp con "winget install ggml.llamacpp", oppure
+    imposta la variabile d'ambiente TRILOGOS_LLAMA_DIR sulla cartella che
+    contiene llama-server.exe, oppure metti una copia di llama.cpp nella
+    cartella "llama.cpp" accanto a TRILogos.exe.
+  - I modelli GGUF del motore interno stanno in %APPDATA%\TRILogos\modelli\
+    (scaricabili dalla finestra guidata del primo avvio). Nessun modello e
+    nessun backend sono inclusi nel pacchetto.
+  - Il portable non e' "tutto su chiavetta": modelli e log del motore
+    restano in %APPDATA%\TRILogos (condivisi con l'esecuzione da sorgente).
+
+DATI
+  - I dati dell'utente stanno in "dati\" accanto a TRILogos.exe: config.json
+    (creato al primo avvio dal template e mai sovrascritto), .env,
+    clienti.json, stato.json, timeline.json, sessioni\, profili_locali.json,
+    Aggiornamenti\.
+  - Se la cartella non e' scrivibile (es. supporto in sola lettura), i dati
+    vanno in %LOCALAPPDATA%\TRILogos.
+  - Per forzare una cartella dati diversa: imposta la variabile d'ambiente
+    TRILOGOS_HOME prima di avviare TRILogos.exe.
+  - Il pacchetto non contiene dati utente, chiavi o sessioni.
+
+AUTO-AGGIORNAMENTO
+  - Solo su richiesta: Opzioni -> "Aggiornamenti..." -> "Controlla
+    aggiornamenti". All'avvio non viene fatta nessuna connessione.
+  - Se c'e' una nuova versione: dialogo con versione, data, note, dimensione,
+    SHA-256 completa e URL contattati. "Annulla" e' il default: il download
+    parte solo con "Scarica".
+  - Il download mostra la barra di avanzamento, si puo' annullare, verifica
+    dimensione e SHA-256 ed estrae il pacchetto con un'allowlist esatta dei
+    file; in caso di errore prova la sorgente di riserva (sito o GitHub).
+  - Nel portable, "Aggiornamento pronto" offre "Riavvia e aggiorna": TRILogos
+    si chiude, i file attuali vengono salvati in
+    dati\Aggiornamenti\backup_<vecchia>_<data>\, sostituiti e verificati; in
+    caso di errore scatta il ripristino automatico (rollback). La nuova
+    versione riparte da sola e al primo avvio mostra l'esito.
+  - I dati in dati\ (config, .env, clienti, stato, timeline, sessioni) e i
+    modelli in %APPDATA%\TRILogos non vengono mai toccati.
+  - Da sorgente (python gui.py) l'applicazione automatica non vale: il
+    dialogo mostra la cartella dei file verificati con "Apri cartella" e le
+    istruzioni.
+
+PRIVACY
+  - Tutto resta sul PC: prompt, domande, sessioni, timeline, log e chiavi
+    non escono mai dal computer e non entrano nel pacchetto ne' negli
+    aggiornamenti.
+  - Uniche uscite: download dei modelli del motore interno (Hugging Face),
+    controllo/aggiornamento (sole GET verso n47lab.altervista.org e
+    github.com, solo dopo il click) e i client cloud configurati da te.
+  - Le chiavi stanno solo in dati\.env (o dati\clienti.json per client
+    personalizzati); nessun dato personale viene inviato.
+
+RISOLUZIONE PROBLEMI
+  - Primo avvio piu' lento: e' normale (estrazione onefile in %TEMP%).
+  - config.json perso: ripristinalo dal template accanto all'exe oppure
+    cancella dati\config.json e riavvia (viene riseminato dal template).
+  - Motore interno non disponibile: installa llama-server con
+    "winget install ggml.llamacpp" oppure imposta TRILOGOS_LLAMA_DIR
+    (i client esterni funzionano comunque).
+  - Antivirus o SmartScreen: eseguibile non firmato; confronta l'hash SHA-256
+    pubblicato (version.json e .sha256 accanto allo ZIP) e scegli "Esegui
+    comunque" solo se hai scaricato il pacchetto dalla fonte ufficiale.
+  - Chiavi cloud: il file .env si trova in dati\.env; la finestra API Key in
+    Opzioni spiega quali variabili servono.
+
+Licenza MIT - N47Lab. Versione 3.2.0.

@@ -25,6 +25,9 @@ Immagini/
 dist/
 build/
 *.egg-info/
+portable/
+Release/
+Aggiornamenti/
 
 # Evidenze e sessioni di collaudo locali (non pubblicate)
 Test/collaudi/

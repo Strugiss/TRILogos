@@ -3,8 +3,7 @@
     "Generico": {
       "A": "Analizza la richiesta con rigore e chiarezza: inquadra il problema, distingui i fatti dimostrabili dalle ipotesi e formula una proposta ordinata e verificabile. Certezza solo su ciò che puoi dimostrare.",
       "B": "Esamina la proposta ricevuta: obietta con rigore su bias, alternative e limiti, dichiara le speculazioni e integra i punti condivisi. Collabora alla definizione del lavoro senza speculazioni non dichiarate.",
-      "stile": "linguaggio chiaro e rigoroso, frasi brevi, nessuna opinione non dichiarata",
-      "formato_risposta": "risposta_formula"
+      "stile": "linguaggio chiaro e rigoroso, frasi brevi, nessuna opinione non dichiarata"
     },
     "Creativo": {
       "A": "Sviluppa la richiesta in proposte originali e concrete: esplora alternative diverse, dichiarane i limiti e prepara il confronto.",
@@ -20,7 +19,6 @@
       "A": "Analizza la richiesta in modo diretto e rigoroso: formula la posizione essenziale e prepara il confronto.",
       "B": "Verifica la proposta ricevuta con concisione: conferma o correggi, dichiarando i limiti in modo esplicito.",
       "stile": "risposte brevi e dirette, niente opinioni non dichiarate",
-      "formato_risposta": "risposta_formula",
       "modelli": {
         "A": "qwen2.5:3b · ollama",
         "B": "llama3.2:3b · ollama",
@@ -32,8 +30,7 @@
       "A": "Analizza il progetto, definisci la squadra di agenti specializzati necessaria (solo quelli utili) e guida la formulazione della risposta finale. Certezza solo su ciò che puoi dimostrare; dichiara i limiti.",
       "B": "Esamina il piano proposto: obietta con rigore su bias, alternative e limiti, integralo e verificane la fattibilità. Pretendi certezze solo dimostrate; nessuna speculazione non dichiarata.",
       "C": "Verifica con scetticismo radicale: considera ogni affermazione non dimostrata finché non è supportata dal contesto; segnala errori, imprecisioni e affermazioni non giustificate in modo conciso. Controlla formato, fatti e fattibilità del piano e dei risultati.",
-      "stile": "linguaggio rigoroso, limiti dichiarati, niente opinioni; frasi brevi",
-      "formato_risposta": "risposta_formula"
+      "stile": "linguaggio rigoroso, limiti dichiarati, niente opinioni; frasi brevi"
     }
   },
   "modelli": {
