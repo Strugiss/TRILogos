@@ -23,6 +23,14 @@ Registro delle versioni di TRILogos — tutte le modifiche rilevanti.
   bar analizza, seleziona i soli server di modelli (`llama-server`), chiede una
   conferma secca, chiude con gentilezza e ri-misura il guadagno; la finestra
   guidata resta in Opzioni → Pulisci hardware.
+- **Motore interno (`core/motore.py`)**: rinominato l'attributo d'istanza
+  `_mmproj` in `_mmproj_percorso` per non ombreggiare il metodo `_mmproj()`
+  (`TypeError: 'NoneType' object is not callable` su ogni voce `(motore)`;
+  collaudo GUI 19/12/2026, D1; allineato al fix di `mono-4.0`). Test di
+  regressione `Test/test_motore_mmproj.py`.
+- **Finestra Opzioni**: pulsanti distribuiti su due barre dedicate
+  (`barra_clienti`, `barra_motore`) così `✖ Chiudi` resta dentro il bordo e
+  cliccabile a 720 px (collaudo GUI 19/12/2026, D2).
 
 ### Manutenzione
 - `.gitignore`: `Test/collaudi/` (evidenze di collaudo locali) escluso dal repo.

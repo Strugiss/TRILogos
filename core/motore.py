@@ -161,7 +161,7 @@ class ModelloMotore(ModelloBase):
         self._piano_corrente = None
         self._handle = None
         self._compat = None
-        self._mmproj = None
+        self._mmproj_percorso = None
 
     def nome(self):
         return nome_voce(self.percorso)
@@ -187,9 +187,9 @@ class ModelloMotore(ModelloBase):
         return self._handle
 
     def _mmproj(self):
-        if self._mmproj is None:
-            self._mmproj = trova_mmproj(self.percorso) or ""
-        return self._mmproj or None
+        if self._mmproj_percorso is None:
+            self._mmproj_percorso = trova_mmproj(self.percorso) or ""
+        return self._mmproj_percorso or None
 
     def precarica(self):
         """V6/warmup: avvia il server e ritorna il tempo di avvio in secondi."""

@@ -3984,25 +3984,33 @@ class TrilogoApp(Finestra):
             self.stato(f"client '{nome}' aggiunto · modelli nei menu")
             fin.destroy()
 
-        PulsanteRotondo(fin, testo="＋ Aggiungi cliente", comando=aggiungi).pack(side="left", padx=8, pady=8)
-        PulsanteRotondo(fin, testo="⚡ OpenAI",
+        # Barra clienti: riga dedicata. A 720 px la vecchia unica riga
+        # spingeva "✖ Chiudi" fuori dal bordo (collaudo 3.2.0, D2).
+        barra_clienti = tk.Frame(fin)
+        barra_clienti.pack(fill="x", padx=8, pady=(4, 0))
+        PulsanteRotondo(barra_clienti, testo="＋ Aggiungi cliente", comando=aggiungi).pack(side="left", padx=4, pady=4)
+        PulsanteRotondo(barra_clienti, testo="⚡ OpenAI",
                     comando=lambda: self._op_preset(fin, lista, combo_clienti,
                     "openai", "https://api.openai.com/v1", "OPENAI_API_KEY",
-                    ["gpt-4o-mini", "gpt-4o"])).pack(side="left", padx=2)
-        PulsanteRotondo(fin, testo="⚡ Anthropic",
+                    ["gpt-4o-mini", "gpt-4o"])).pack(side="left", padx=2, pady=4)
+        PulsanteRotondo(barra_clienti, testo="⚡ Anthropic",
                     comando=lambda: self._op_preset(fin, lista, combo_clienti,
                     "anthropic", "https://api.anthropic.com/v1", "ANTHROPIC_API_KEY",
-                    ["claude-3-5-sonnet-latest"])).pack(side="left", padx=2)
-        PulsanteRotondo(fin, testo="⚡ Ollama",
+                    ["claude-3-5-sonnet-latest"])).pack(side="left", padx=2, pady=4)
+        PulsanteRotondo(barra_clienti, testo="⚡ Ollama",
                     comando=lambda: self._op_preset(fin, lista, combo_clienti,
-                    "ollama", "http://localhost:11434/v1", "", [])).pack(side="left", padx=2)
-        PulsanteRotondo(fin, testo=TESTI[self.lingua]["motore_apri"],
-                    comando=self._apri_avvio_guidato).pack(side="left", padx=8, pady=8)
-        PulsanteRotondo(fin, testo=TESTI[self.lingua]["pul_pulsante"],
-                    comando=self._apri_pulizia_hw).pack(side="left", padx=2, pady=8)
-        PulsanteRotondo(fin, testo="✖ Chiudi", comando=fin.destroy).pack(side="right", padx=8, pady=8)
-        PulsanteRotondo(fin, testo="🔑 API Key", width=12,
-                    comando=lambda: self._op_istruzioni_chiavi(fin)).pack(side="right", padx=2, pady=8)
+                    "ollama", "http://localhost:11434/v1", "", [])).pack(side="left", padx=2, pady=4)
+        PulsanteRotondo(barra_clienti, testo="🔑 API Key", width=12,
+                    comando=lambda: self._op_istruzioni_chiavi(fin)).pack(side="right", padx=4, pady=4)
+
+        # Barra motore + chiusura: dentro il bordo a 720 px, Chiudi a destra.
+        barra_motore = tk.Frame(fin)
+        barra_motore.pack(fill="x", padx=8, pady=(0, 4))
+        PulsanteRotondo(barra_motore, testo=TESTI[self.lingua]["motore_apri"],
+                    comando=self._apri_avvio_guidato).pack(side="left", padx=4, pady=4)
+        PulsanteRotondo(barra_motore, testo=TESTI[self.lingua]["pul_pulsante"],
+                    comando=self._apri_pulizia_hw).pack(side="left", padx=2, pady=4)
+        PulsanteRotondo(barra_motore, testo="✖ Chiudi", comando=fin.destroy).pack(side="right", padx=4, pady=4)
         ttk.Label(fin, text="I modelli dei client compaiono nei menu di LLM1, LLM2 e LLM3. Le chiavi: solo nomi di variabili d'ambiente.",
                   background=PALETTE["sfondo"], foreground=PALETTE["secondario"]).pack(side="bottom", pady=4)
 
