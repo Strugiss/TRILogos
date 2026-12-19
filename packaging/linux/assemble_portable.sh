@@ -51,6 +51,24 @@ for f in README.md TUTORIAL.md TUTORIAL_EN.md CHANGELOG.md LICENSE; do
 done
 cp -f "$ROOT/packaging/config.json" "$STAGE/config.json"
 
+# D-LX7: normalizza CRLF -> LF solo nelle copie di staging dei membri
+# testuali (i sorgenti tracciati non si toccano): nel tar nessun CR nei testi.
+python3 - "$STAGE" <<'PY'
+import pathlib
+import sys
+
+stage = pathlib.Path(sys.argv[1])
+for nome in ("README.md", "TUTORIAL.md", "TUTORIAL_EN.md", "CHANGELOG.md",
+             "LICENSE", "LEGGIMI_Linux.txt", "config.json",
+             "avvia_trilogos.sh", "trilogos.desktop",
+             "installa_trilogos_desktop.sh"):
+    percorso = stage / nome
+    dati = percorso.read_bytes()
+    if b"\r" in dati:
+        percorso.write_bytes(
+            dati.replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
+PY
+
 chmod 755 "$STAGE/TRILogos" "$STAGE/avvia_trilogos.sh" \
   "$STAGE/installa_trilogos_desktop.sh"
 chmod 644 "$STAGE/trilogos.desktop" "$STAGE/LEGGIMI_Linux.txt" \

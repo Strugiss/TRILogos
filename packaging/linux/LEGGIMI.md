@@ -17,6 +17,23 @@ Nessuna dipendenza nuova a runtime: `requests` + `pypdf` + stdlib + Tk.
 | `assemble_portable.sh` | Staging 12 file + tar.gz deterministico (owner 0/0, mtime 2026-12-19 00:00:00 UTC, 755/644) + `.sha256` + `version.json` esteso + gate `verifica_release_linux` |
 | `LEGGIMI.md` | Questo documento |
 
+## Sync della copia di lavoro in VM
+
+Oltre a `core/`, `Test/` (senza `collaudi/`), `packaging/`, `gui.py`,
+`cli.py`, `rounded.py`, `LabGUI/`, `README.md`, `TUTORIAL.md`,
+`TUTORIAL_EN.md`, `CHANGELOG.md`, `LICENSE`, `icona_trilogos.ico` e
+`config.json` template `packaging/config.json`, la copia di lavoro in VM
+(`~/TRILogos`) deve contenere:
+
+- `AGENTS.md` e `pyproject.toml`: richiesti da `Test/test_linux.py`
+  (`test_documentazione_menziona_linux`) e `Test/test_aggiornamenti.py`
+  (`test_coerenza_versione_core_gui_pyproject`);
+- la cartella `Release/` completa: `TRILogos_<v>_portable_win64.zip`,
+  `TRILogos_<v>_portable_win64.zip.sha256` e `version.json` (senza
+  `sito_trilogos/`), base di `assemble_portable.sh` e richiesta da
+  `test_gate_release_reale_se_presente` (con `Release/` parziale il test
+  viene saltato con motivo, non fallisce).
+
 ## Build nella VM
 
 Da `~/TRILogos` (copia di lavoro del progetto):
@@ -50,7 +67,10 @@ prima del gate/pubblicazione).
 `TUTORIAL.md`, `TUTORIAL_EN.md`, `CHANGELOG.md`, `LICENSE`,
 `icona_trilogos.png`, `config.json` (644). Niente `llama-server`, niente
 modelli, niente `icona_trilogos.ico` nel tar (l'ICO resta solo dentro il
-bundle come datas).
+bundle come datas). `assemble_portable.sh` normalizza CRLF→LF solo nelle
+copie di staging dei membri testuali (`README.md`, `CHANGELOG.md`,
+`TUTORIAL*.md`, `LICENSE`, `config.json`, script/desktop/guida): nel tar i
+testi hanno LF, i sorgenti tracciati non vengono toccati.
 
 ## Smoke (VM)
 
