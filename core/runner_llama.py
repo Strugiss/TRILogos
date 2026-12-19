@@ -73,6 +73,18 @@ class Handle:
 
 def guida_llama_server() -> str:
     """Testo di aiuto in italiano quando llama-server non si trova (fallback)."""
+    if os.name != "nt":
+        return (
+            "llama-server non e' installato o non e' raggiungibile.\n"
+            "Il motore interno non e' disponibile: TRILogos puo' usare i client "
+            "esterni (Ollama, LM Studio, Jan, cloud BYOK).\n"
+            "Per installare il motore interno su Linux:\n"
+            "  1) scarica la release ufficiale di llama.cpp per Ubuntu x64 da "
+            "github.com/ggml-org/llama.cpp/releases "
+            "(es. llama-b...-bin-ubuntu-x64.tar.gz), estraila;\n"
+            "  2) imposta TRILOGOS_LLAMA_DIR sulla cartella che contiene "
+            "llama-server (es. export TRILOGOS_LLAMA_DIR=$HOME/llama.cpp) "
+            "oppure copia la cartella llama.cpp/ accanto all'eseguibile.")
     return (
         "llama-server non e' installato o non e' raggiungibile.\n"
         "Il motore interno non e' disponibile: TRILogos puo' usare i client "
@@ -87,7 +99,17 @@ def guida_llama_server() -> str:
 
 def _candidati():
     """Percorsi candidati per llama-server, nell'ordine ARCA: variabile
-    d'ambiente → PATH → pacchetto winget → cartella locale del progetto."""
+    d'ambiente → PATH → pacchetto winget → cartella locale del progetto.
+    Su POSIX: variabile d'ambiente → PATH → cartella locale (niente winget)."""
+    if os.name != "nt":
+        variabile = os.environ.get(VARIABILE_DIR)
+        if variabile:
+            yield os.path.join(variabile, "llama-server")
+        trovato = shutil.which("llama-server")
+        if trovato:
+            yield trovato
+        yield os.path.join(CARTELLA_LOCALE, "llama-server")
+        return
     variabile = os.environ.get(VARIABILE_DIR)
     if variabile:
         yield os.path.join(variabile, NOME_ESEGUIBILE)
@@ -105,6 +127,16 @@ def _candidati():
         yield os.path.join(cartella, NOME_ESEGUIBILE)
 
 
+def _valido(candidato) -> bool:
+    """Su Windows basta il file; su POSIX serve anche il permesso di
+    esecuzione (X_OK): un file non eseguibile darebbe PermissionError."""
+    if not candidato or not os.path.isfile(candidato):
+        return False
+    if os.name == "nt":
+        return True
+    return os.access(candidato, os.X_OK)
+
+
 def trova_llama_server():
     """Percorso di llama-server (cache). Solleva ErroreRunner con la guida se
     assente: il chiamante attiva il fallback sui client esterni."""
@@ -114,7 +146,7 @@ def trova_llama_server():
         return _CACHE_TROVATO["percorso"]
     _CACHE_TROVATO["cercato"] = True
     for candidato in _candidati():
-        if candidato and os.path.isfile(candidato):
+        if _valido(candidato):
             _CACHE_TROVATO["percorso"] = candidato
             return candidato
     raise ErroreRunner(guida_llama_server())
@@ -126,16 +158,32 @@ def _azzera_cache_ricerca():
     _CACHE_TROVATO["cercato"] = False
 
 
+def _ambiente_eseguibile(eseguibile: str) -> dict:
+    """Ambiente per llama-server su POSIX: LD_LIBRARY_PATH con la cartella
+    dell'eseguibile anteposta (le .so di llama.cpp stanno accanto al binario;
+    innocuo se il binario ha gia' un RPATH)."""
+    env = os.environ.copy()
+    cartella = os.path.dirname(os.path.abspath(eseguibile))
+    vecchio = env.get("LD_LIBRARY_PATH")
+    env["LD_LIBRARY_PATH"] = (
+        cartella + (":" + vecchio) if vecchio else cartella)
+    return env
+
+
 def supporto_opzioni(eseguibile: str) -> dict:
     """Opzioni del server rilevate da `--help` (cache per percorso):
     V5 `cache_reuse`, `slot_save`, `parallel`."""
     if eseguibile in _CACHE_SUPPORTO:
         return _CACHE_SUPPORTO[eseguibile]
     try:
+        extra = {}
+        if os.name != "nt":
+            extra["env"] = _ambiente_eseguibile(eseguibile)
         esito = subprocess.run(
             [eseguibile, "--help"], capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=_HELP_TIMEOUT,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            **extra)
         testo = (esito.stdout or "") + (esito.stderr or "")
     except (OSError, subprocess.TimeoutExpired):
         testo = ""
@@ -216,9 +264,7 @@ def _coda_log(percorso: str, righe: int = 12) -> str:
 
 
 def _cartella_log() -> str:
-    base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"),
-                                                     "AppData", "Roaming")
-    cartella = os.path.join(base, "TRILogos", "log")
+    cartella = os.path.join(percorsi.cartella_dati_app(), "log")
     os.makedirs(cartella, exist_ok=True)
     return cartella
 
@@ -282,10 +328,14 @@ def avvia(piano, percorso_modello: str, porta: int = None,
     except OSError as errore:
         raise ErroreRunner(f"impossibile creare il log '{percorso_log}': {errore}")
     try:
+        extra = {}
+        if os.name != "nt":
+            extra["env"] = _ambiente_eseguibile(eseguibile)
         processo = subprocess.Popen(
             comando, stdout=log_file, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, creationflags=(
-                subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0))
+                subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
+            **extra)
     except OSError as errore:
         log_file.close()
         raise ErroreRunner(f"avvio di llama-server fallito: {errore}")

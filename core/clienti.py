@@ -27,6 +27,8 @@ LOCALI = {
         "installer": "https://ollama.com/download",
         "winget": "winget install Ollama.Ollama",
         "avvio": "Apri Ollama dal menu Start (resta nella barra delle applicazioni), poi premi Riprova.",
+        "avvio_linux": "Avvia Ollama dal menu Applicazioni (resta nell'area di notifica), poi premi Riprova.",
+        "comando_linux": "curl -fsSL https://ollama.com/install.sh | sh",
     },
     "lmstudio": {
         "porta": 1234,
@@ -245,12 +247,15 @@ def stato_locale(cliente):
     - 'attivo':         porta risponde (modelli rilevati se disponibili);
     - 'installato':     binario trovato ma porta chiusa (avvialo);
     - 'non_installato': binario non trovato (istruzioni di installazione).
-    Ritorna {'stato', 'porta', 'modelli', 'installer', 'winget', 'avvio'}."""
+    Ritorna {'stato', 'porta', 'modelli', 'installer', 'winget', 'avvio',
+    'avvio_linux', 'comando_linux'}; 'avvio' e' la variante della piattaforma
+    corrente (su POSIX avvio_linux)."""
     nome = (cliente.get("nome") or "").lower()
     info = LOCALI.get(nome)
     if not info:
         return {"stato": "sconosciuto", "porta": None, "modelli": [],
-                "installer": "", "winget": "", "avvio": ""}
+                "installer": "", "winget": "", "avvio": "",
+                "avvio_linux": "", "comando_linux": ""}
     porta = _porta_da_base(cliente.get("base_url"), info["porta"])
     attivo = _porta_aperta(porta)
     modelli = []
@@ -272,9 +277,16 @@ def stato_locale(cliente):
         stato = "installato"
     else:
         stato = "non_installato"
+    avvio_linux = info.get("avvio_linux") or info["avvio"]
+    comando_linux = info.get("comando_linux") or ""
+    if os.name == "nt":
+        avvio = info["avvio"]
+    else:
+        avvio = avvio_linux
     return {"stato": stato, "porta": porta, "modelli": modelli,
             "installer": info["installer"], "winget": info["winget"],
-            "avvio": info["avvio"]}
+            "avvio": avvio, "avvio_linux": avvio_linux,
+            "comando_linux": comando_linux}
 
 
 def _e_locale(base_url):

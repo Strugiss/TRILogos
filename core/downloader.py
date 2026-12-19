@@ -22,14 +22,14 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Callable, List, Optional
 
+from . import percorsi
+
 BLOCCO_BYTE = 1024 * 1024          # 1 MiB per blocco
 TIMEOUT_RETE = 60
 MARGINE_SPAZIO_BYTE = 64 * 1024 * 1024   # margine disco richiesto (64 MiB)
 USER_AGENT = "TRILogos/2.0 (motore interno; download modelli)"
 CARTELLA_MODELLI_DEFAULT = os.path.join(
-    os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"),
-                                              "AppData", "Roaming"),
-    "TRILogos", "modelli")
+    percorsi.cartella_dati_app(), "modelli")
 
 
 class ErroreDownload(Exception):

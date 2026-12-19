@@ -4,8 +4,11 @@
 Regole:
 - da sorgente i dati restano nella radice del progetto (comportamento storico);
 - da pacchetto PyInstaller (sys.frozen) i dati stanno in "dati" accanto
-  all'eseguibile, se la cartella è scrivibile; altrimenti in
-  %LOCALAPPDATA%\\TRILogos;
+  all'eseguibile, se la cartella è scrivibile; altrimenti nella cartella
+  utente: %LOCALAPPDATA%\\TRILogos su Windows,
+  ${XDG_DATA_HOME:-~/.local/share}/TRILogos su Linux;
+- cartella_dati_app(): modelli e log del motore, fuori dai dati utente
+  (%APPDATA%\\TRILogos su Windows, ~/.local/share/TRILogos su POSIX);
 - TRILOGOS_HOME forza una cartella (test e portable personalizzati);
 - si semina SOLO config.json (template del pacchetto): mai .env,
   clienti.json, stato.json, timeline.json o sessioni/, che contengono dati
@@ -56,11 +59,33 @@ def _scrivibile(cartella):
         return False
 
 
+def _cartella_xdg_dati():
+    """Base XDG dei dati utente su POSIX: $XDG_DATA_HOME se assoluto,
+    altrimenti ~/.local/share."""
+    base = os.environ.get("XDG_DATA_HOME") or ""
+    if base and os.path.isabs(base):
+        return base
+    return os.path.join(os.path.expanduser("~"), ".local", "share")
+
+
 def _cartella_locale():
-    base = os.environ.get("LOCALAPPDATA")
-    if not base:
-        base = os.path.join(os.path.expanduser("~"), "AppData", "Local")
-    return os.path.join(base, NOME_APP)
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA")
+        if not base:
+            base = os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        return os.path.join(base, NOME_APP)
+    return os.path.join(_cartella_xdg_dati(), NOME_APP)
+
+
+def cartella_dati_app():
+    """Cartella applicativa fuori dai dati utente (modelli e log del motore):
+    %APPDATA%\\TRILogos su Windows; ${XDG_DATA_HOME:-~/.local/share}/TRILogos
+    su POSIX (condivisa tra bundle e avvio da sorgente). Non crea nulla."""
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.path.join(
+            os.path.expanduser("~"), "AppData", "Roaming")
+        return os.path.join(base, NOME_APP)
+    return os.path.join(_cartella_xdg_dati(), NOME_APP)
 
 
 def _cartella_portable():

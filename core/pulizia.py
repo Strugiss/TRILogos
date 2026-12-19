@@ -17,11 +17,12 @@ stimato conta solo i valori noti — il guadagno REALE è misurato dal Profiler
 (VRAM libera PRIMA/DOPO).
 """
 import os
+import signal
 import subprocess
 import time
 from datetime import datetime
 
-from . import profiler
+from . import percorsi, profiler
 
 try:
     import psutil  # opzionale: terminate() gentile, come in ARCA
@@ -31,9 +32,7 @@ except ImportError:
 ATTESA_CHIUSURA_S = 5.0
 PASSO_POLL_S = 0.25
 LOG_PULIZIA = os.path.join(
-    os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"),
-                                              "AppData", "Roaming"),
-    "TRILogos", "log", "pulizia.log")
+    percorsi.cartella_dati_app(), "log", "pulizia.log")
 
 # Whitelist di sistema: MAI chiudibili (Esplora risorse, desktop, servizi, sicurezza)
 PROTETTI_SISTEMA = {
@@ -54,6 +53,20 @@ PROTETTI_ANTIVIRUS = ("avast", "avg", "eset", "kaspersky", "mcafee", "norton",
 # Blacklist: processo corrente, TRILogos e qualunque python (mai chiudibili)
 PROTETTI_PROCESSO = {"python.exe", "pythonw.exe", "py.exe", "pyw.exe"}
 
+# Linux/POSIX: nomi da /proc/<pid>/comm (max 15 caratteri) mai chiudibili:
+# init e servizi di sistema, sessione grafica, terminali, rete; il bundle
+# TRILogos, il backend llama-server e python non si chiudono mai.
+PROTETTI_SISTEMA_POSIX = {
+    "systemd", "init", "kthreadd", "gnome-shell", "xorg", "xwayland",
+    "gdm", "gdm-session-wor", "dbus-daemon", "sshd", "bash", "sh",
+    "gnome-terminal-", "pipewire", "pulseaudio", "networkmanager",
+    "modemmanager", "rsyslogd", "cron", "polkitd", "upowerd",
+    "accounts-daemon", "colord", "avahi-daemon", "unattended-upgr",
+    "gnome-keyring-d", "at-spi-bus-laun", "tracker-miner-f",
+}
+PROTETTI_PREFISSI_POSIX = ("xdg-", "gnome-shell-", "tracker-", "gsd-")
+PROTETTI_PROCESSO_POSIX = {"python", "python3", "trilogos", "llama-server"}
+
 
 def _protetto(pid, nome):
     """(protetto, motivo): whitelist sistema + antivirus + processo corrente."""
@@ -63,10 +76,17 @@ def _protetto(pid, nome):
             return True, "processo corrente (TRILogos)"
     except (TypeError, ValueError):
         return True, "PID non valido"
-    if nome_b in PROTETTI_PROCESSO:
-        return True, "python/TRILogos: mai chiudibile"
-    if nome_b in PROTETTI_SISTEMA:
-        return True, "processo di sistema"
+    if os.name == "nt":
+        if nome_b in PROTETTI_PROCESSO:
+            return True, "python/TRILogos: mai chiudibile"
+        if nome_b in PROTETTI_SISTEMA:
+            return True, "processo di sistema"
+    else:
+        if nome_b in PROTETTI_PROCESSO_POSIX:
+            return True, "python/TRILogos/llama-server: mai chiudibile"
+        if nome_b in PROTETTI_SISTEMA_POSIX or nome_b.startswith(
+                PROTETTI_PREFISSI_POSIX):
+            return True, "processo di sistema"
     if any(prefisso in nome_b for prefisso in PROTETTI_ANTIVIRUS):
         return True, "sicurezza/antivirus"
     return False, ""
@@ -101,8 +121,38 @@ def analizza():
     return {"processi": processi, "guadagno_stimato_mib": guadagno}
 
 
+def _nome_processo_proc(pid, base_proc="/proc"):
+    """Nome da /proc/<pid>/comm (fallback status Name:); '?' se illeggibile."""
+    try:
+        cartella = os.path.join(base_proc, str(int(pid)))
+    except (TypeError, ValueError):
+        return "?"
+    try:
+        with open(os.path.join(cartella, "comm"), encoding="utf-8",
+                  errors="replace") as f:
+            nome = f.read().strip()
+            if nome:
+                return nome
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(os.path.join(cartella, "status"), encoding="utf-8",
+                  errors="replace") as f:
+            for riga in f:
+                if riga.startswith("Name:"):
+                    nome = riga.split(":", 1)[1].strip()
+                    if nome:
+                        return nome
+    except (OSError, ValueError):
+        pass
+    return "?"
+
+
 def _nome_processo(pid):
-    """Nome del processo per PID (tasklist). '?' se non determinabile."""
+    """Nome del processo per PID (tasklist su Windows, /proc su POSIX).
+    '?' se non determinabile."""
+    if os.name != "nt":
+        return _nome_processo_proc(pid)
     try:
         esito = subprocess.run(
             ["tasklist", "/FI", f"PID eq {int(pid)}", "/NH", "/FO", "CSV"],
@@ -119,7 +169,18 @@ def _nome_processo(pid):
 
 
 def _vivo(pid):
-    """True se il processo esiste ancora."""
+    """True se il processo esiste ancora (tasklist su Windows; os.kill(pid, 0)
+    su POSIX: ProcessLookupError -> False, PermissionError -> True)."""
+    if os.name != "nt":
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except (OSError, ValueError, TypeError, OverflowError):
+            return True  # nel dubbio: non dichiarare chiuso
+        return True
     try:
         esito = subprocess.run(
             ["tasklist", "/FI", f"PID eq {int(pid)}", "/NH"],
@@ -133,13 +194,19 @@ def _vivo(pid):
 
 def _termina_gentile(pid):
     """Chiusura gentile: psutil.terminate() se disponibile, altrimenti
-    taskkill SENZA /F (richiesta di chiusura, mai kill forzato)."""
+    taskkill SENZA /F su Windows oppure SIGTERM su POSIX (mai SIGKILL)."""
     if psutil is not None:
         try:
             psutil.Process(int(pid)).terminate()
             return
         except Exception:
             pass
+    if os.name != "nt":
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+        except (OSError, ValueError, TypeError):
+            pass
+        return
     try:
         subprocess.run(["taskkill", "/PID", str(int(pid))],
                        capture_output=True, timeout=15,

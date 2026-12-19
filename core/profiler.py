@@ -14,12 +14,18 @@ Regole:
   core fisici, come ARCA) — nessun pacchetto esterno;
 - privacy: nessun dato esce dal PC (solo letture locali).
 """
-import ctypes
 import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
 from typing import List, Optional
+
+try:
+    import ctypes  # solo ramo Windows (GlobalMemoryStatusEx)
+except ImportError:
+    ctypes = None
+
+from . import percorsi
 
 try:
     import psutil  # opzionale, come in ARCA: usato SOLO se gia' presente
@@ -29,8 +35,7 @@ except ImportError:
 COMANDO_GPU = "nvidia-smi"
 TIMEOUT_GPU = 15
 CARTELLA_MODELLI_DEFAULT = os.path.join(
-    os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming"),
-    "TRILogos", "modelli")
+    percorsi.cartella_dati_app(), "modelli")
 
 
 class ErroreProfiler(Exception):
@@ -53,12 +58,15 @@ class Profilo:
     avvisi: List[str] = field(default_factory=list)
 
 
-class _MEMORYSTATUSEX(ctypes.Structure):
-    _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
-                ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
-                ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
-                ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
-                ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+if ctypes is not None:
+    class _MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+else:
+    _MEMORYSTATUSEX = None
 
 
 def _esegui_comando(argomenti):
@@ -127,29 +135,105 @@ def _rileva_gpu():
     return nome, totale, libera
 
 
-def _rileva_ram():
-    """(ram_totale_gb, ram_libera_gb) via ctypes GlobalMemoryStatusEx."""
+def _ram_da_meminfo(percorso="/proc/meminfo"):
+    """(totale_byte, disponibile_byte) da /proc/meminfo; solleva se manca."""
+    valori = {}
+    with open(percorso, encoding="utf-8", errors="replace") as f:
+        for riga in f:
+            parti = riga.split(":")
+            if len(parti) != 2:
+                continue
+            chiave = parti[0].strip()
+            if chiave in ("MemTotal", "MemAvailable"):
+                campi = parti[1].split()
+                if campi:
+                    valori[chiave] = int(campi[0]) * 1024
+    if "MemTotal" not in valori or "MemAvailable" not in valori:
+        raise ValueError("MemTotal/MemAvailable assenti")
+    return valori["MemTotal"], valori["MemAvailable"]
+
+
+def _rileva_ram(percorso_meminfo="/proc/meminfo"):
+    """(ram_totale_gb, ram_libera_gb): ctypes GlobalMemoryStatusEx su Windows;
+    /proc/meminfo con fallback os.sysconf su POSIX."""
+    if os.name == "nt":
+        try:
+            stato = _MEMORYSTATUSEX()
+            stato.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stato)):
+                raise OSError("GlobalMemoryStatusEx ha restituito 0")
+            return (round(stato.ullTotalPhys / 1024 ** 3, 1),
+                    round(stato.ullAvailPhys / 1024 ** 3, 1))
+        except Exception as errore:
+            raise ErroreProfiler(f"RAM non leggibile: {errore}")
     try:
-        stato = _MEMORYSTATUSEX()
-        stato.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
-        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stato)):
-            raise OSError("GlobalMemoryStatusEx ha restituito 0")
-        return (round(stato.ullTotalPhys / 1024 ** 3, 1),
-                round(stato.ullAvailPhys / 1024 ** 3, 1))
+        try:
+            totale, disponibile = _ram_da_meminfo(percorso_meminfo)
+        except (OSError, ValueError):
+            sysconf = getattr(os, "sysconf", None)
+            if sysconf is None:
+                raise OSError("os.sysconf assente")
+            totale = sysconf("SC_PHYS_PAGES") * sysconf("SC_PAGE_SIZE")
+            disponibile = sysconf("SC_AVPHYS_PAGES") * sysconf("SC_PAGE_SIZE")
+        return (round(totale / 1024 ** 3, 1),
+                round(disponibile / 1024 ** 3, 1))
     except Exception as errore:
         raise ErroreProfiler(f"RAM non leggibile: {errore}")
 
 
-def _core_fisici():
-    """Numero di core fisici: psutil se presente, altrimenti PowerShell
-    (stessa tecnica di ARCA). None se non determinabile."""
+def _core_fisici_da_cpuinfo(percorso="/proc/cpuinfo"):
+    """Core fisici da /proc/cpuinfo: coppie uniche (physical id, core id);
+    fallback somma di 'cpu cores' per physical id. None se non deducibile."""
+    processori = []
+    corrente = {}
+    try:
+        with open(percorso, encoding="utf-8", errors="replace") as f:
+            for riga in f:
+                riga = riga.strip()
+                if not riga:
+                    if corrente:
+                        processori.append(corrente)
+                        corrente = {}
+                    continue
+                if ":" in riga:
+                    chiave, _, valore = riga.partition(":")
+                    corrente[chiave.strip()] = valore.strip()
+        if corrente:
+            processori.append(corrente)
+    except OSError:
+        return None
+    coppie = set()
+    parziali = {}
+    for processore in processori:
+        pid = processore.get("physical id")
+        cid = processore.get("core id")
+        if pid is not None and cid is not None:
+            coppie.add((pid, cid))
+        if pid is not None and "cpu cores" in processore:
+            try:
+                parziali[pid] = max(parziali.get(pid, 0),
+                                    int(processore["cpu cores"]))
+            except ValueError:
+                pass
+    if coppie:
+        return len(coppie)
+    if parziali:
+        return sum(parziali.values())
+    return None
+
+
+def _core_fisici(percorso_cpuinfo="/proc/cpuinfo"):
+    """Numero di core fisici: psutil se presente, altrimenti PowerShell su
+    Windows o /proc/cpuinfo su POSIX. None se non determinabile."""
     if psutil is not None:
         return psutil.cpu_count(logical=False)
-    testo = _esegui_comando([
-        "powershell", "-NoProfile", "-Command",
-        "(Get-CimInstance Win32_Processor | Select-Object -First 1 "
-        "-ExpandProperty NumberOfCores)"])
-    return int(testo.strip())
+    if os.name == "nt":
+        testo = _esegui_comando([
+            "powershell", "-NoProfile", "-Command",
+            "(Get-CimInstance Win32_Processor | Select-Object -First 1 "
+            "-ExpandProperty NumberOfCores)"])
+        return int(testo.strip())
+    return _core_fisici_da_cpuinfo(percorso_cpuinfo)
 
 
 def _rileva_cpu():
@@ -223,13 +307,70 @@ def vram_occupata():
     return sorted(voci, key=lambda v: (v["mib"] is None, -(v["mib"] or 0)))
 
 
-def top_ram(n=10):
-    """Principali consumatori di RAM: [{nome, pid, mib}] (PowerShell,
-    WorkingSet64). Mai eccezioni: [] se non determinabile (B2g)."""
+def _top_ram_proc(n, base_proc="/proc"):
+    """Top n processi per RSS da /proc/<pid>/status (Name + VmRSS kB -> MiB)."""
+    voci = []
+    try:
+        nomi = os.listdir(base_proc)
+    except OSError:
+        return voci
+    for nome_pid in nomi:
+        if not nome_pid.isdigit():
+            continue
+        percorso = os.path.join(base_proc, nome_pid, "status")
+        try:
+            nome = None
+            rss_kb = None
+            with open(percorso, encoding="utf-8", errors="replace") as f:
+                for riga in f:
+                    if riga.startswith("Name:"):
+                        nome = riga.split(":", 1)[1].strip()
+                    elif riga.startswith("VmRSS:"):
+                        parti = riga.split(":", 1)[1].split()
+                        if parti:
+                            rss_kb = int(parti[0])
+                    if nome is not None and rss_kb is not None:
+                        break
+            if nome is None or rss_kb is None:
+                continue
+            voci.append({"nome": nome, "pid": int(nome_pid),
+                         "mib": int(round(rss_kb / 1024.0))})
+        except (OSError, ValueError):
+            continue
+    voci.sort(key=lambda v: (-v["mib"], v["pid"]))
+    return voci[:n]
+
+
+def top_ram(n=10, base_proc="/proc"):
+    """Principali consumatori di RAM: [{nome, pid, mib}] (PowerShell su
+    Windows; psutil o /proc su POSIX). Mai eccezioni: [] se non determinabile."""
     try:
         n = max(1, min(int(n), 50))
     except (TypeError, ValueError):
         n = 10
+    if os.name != "nt":
+        if psutil is not None:
+            try:
+                voci = []
+                for processo in psutil.process_iter(
+                        ["pid", "name", "memory_info"]):
+                    try:
+                        info = processo.info
+                        memoria = info.get("memory_info")
+                        if memoria is None:
+                            continue
+                        voci.append({
+                            "nome": info.get("name") or "?",
+                            "pid": int(info.get("pid") or processo.pid),
+                            "mib": int(round(memoria.rss / 1024.0 / 1024.0)),
+                        })
+                    except Exception:
+                        continue
+                voci.sort(key=lambda v: (-v["mib"], v["pid"]))
+                return voci[:n]
+            except Exception:
+                return []
+        return _top_ram_proc(n, base_proc)
     try:
         testo = _esegui_comando([
             "powershell", "-NoProfile", "-Command",
@@ -267,7 +408,12 @@ def rileva(percorso_modelli=None):
         profilo.avvisi.append(f"RAM non rilevata: {errore}")
     profilo.cpu_core, profilo.cpu_thread = _rileva_cpu()
     if profilo.cpu_core is None:
-        profilo.avvisi.append("core fisici non rilevati: psutil assente e PowerShell non ha risposto")
+        if os.name == "nt":
+            profilo.avvisi.append(
+                "core fisici non rilevati: psutil assente e PowerShell non ha risposto")
+        else:
+            profilo.avvisi.append(
+                "core fisici non rilevati: psutil assente e /proc/cpuinfo non leggibile")
     if profilo.cpu_thread is None:
         profilo.avvisi.append("thread CPU non rilevati: os.cpu_count() ha restituito None")
     cartella = percorso_modelli or CARTELLA_MODELLI_DEFAULT
