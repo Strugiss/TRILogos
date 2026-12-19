@@ -100,7 +100,80 @@ Registro delle versioni di TRILogos — tutte le modifiche rilevanti.
   (server HTTP locale `127.0.0.1:0` con guardia host, nessuna rete reale,
   sandbox `.cmd` ok/rollback, gate, i18n, GUI con mock, sonda layout Opzioni
   nelle 7 lingue); `Test/test_sanifica.py` autosufficiente con fixture inline
-  e controllo opzionale non fallente sul file reale.
+  e controllo opzionale non fallente sul file reale. Adattati a entrambe le
+  piattaforme `Test/test_percorsi.py` (XDG) e `Test/test_aggiornamenti.py`
+  (script/sandbox `.cmd`/`.sh`, 50 controlli invariati); nuovo
+  `Test/test_linux.py`.
+
+### Port Linux x86_64 (stessa versione 3.2.0)
+- **Core multipiattaforma**: `core/percorsi.py` con `_cartella_locale()` XDG
+  su POSIX (`${XDG_DATA_HOME:-~/.local/share}/TRILogos`, `XDG_DATA_HOME` solo
+  se assoluto) e nuova `cartella_dati_app()` per modelli/log
+  (`%APPDATA%\TRILogos` su Windows, `~/.local/share/TRILogos` su Linux);
+  `core/runner_llama.py` (candidati POSIX `TRILOGOS_LLAMA_DIR` → PATH →
+  `llama.cpp/` accanto, `X_OK`, `LD_LIBRARY_PATH` con la dir dell'eseguibile,
+  guida Linux senza winget, log in `cartella_dati_app()/log`); `profiler.py`
+  (`/proc/meminfo` + fallback `sysconf`, `/proc/cpuinfo`, `top_ram` da
+  `/proc/<pid>/status` o psutil); `pulizia.py` (`/proc/<pid>/comm`,
+  `os.kill(pid, 0)`, `SIGTERM` gentile mai `SIGKILL`, whitelist Linux e
+  protetti `python/python3/trilogos/llama-server` + PID corrente, log in
+  `cartella_dati_app()/log/pulizia.log`); `downloader.py` via
+  `cartella_dati_app()`; `clienti.py` con `avvio_linux`/`comando_linux`
+  (Ollama: `curl -fsSL https://ollama.com/install.sh | sh`, niente menu
+  Start/winget su Linux).
+- **GUI multipiattaforma**: `font_famiglia(mono=False)` in `LabGUI/labgui.py`
+  (Segoe UI/Consolas su Windows; DejaVu Sans/Mono su Linux) usato da labgui
+  (10 occorrenze), `gui.py` (46) e `rounded.py` (3, misura e disegno
+  coerenti); icona con `_imposta_icona` (`iconphoto` PNG su POSIX, `iconbitmap`
+  ICO invariato su Windows, PNG 256x256 estratto dall'ICO in build);
+  `_apri_nel_file_manager` (`os.startfile` su Windows, `xdg-open` Popen con
+  `start_new_session` e fallback `webbrowser.open` su Linux); rotella
+  `<Button-4>/<Button-5>` accanto a `<MouseWheel>` (`_rotella`); helper
+  `_suggerimento_installazione` (niente winget/PowerShell/menu Start su
+  Linux); `_nome_file_modello` (percorsi Windows/POSIX); `gui.py` usa
+  `portable = in_eseguibile()`, `file_attesi_piattaforma()`, `nome_script()`,
+  `info_pacchetto` per dettaglio/progresso, `TL_TAR`/`TL_PID`/
+  `TL_PID_GENITORE`/`avvia_trilogos.sh` su Linux, stato
+  `pacchetto_assente`; `_AGG_TESTI` con 5 nuove chiavi nelle 7 lingue
+  (`agg_pronto_testo_linux`, `agg_pronto_manuale_linux`,
+  `agg_esito_errore_linux`, `agg_stato_pacchetto_assente`,
+  `agg_err_piattaforma`), testi Windows invariati; `cli.py` con guardia
+  stdout/stderr.
+- **Aggiornamenti Linux (`core/aggiornamenti.py`)**: `version.json` esteso con
+  sezione opzionale `linux-x86_64` {pacchetto, pacchetto_riserva, sha256,
+  dimensione} validata come i 7 campi Windows (malformata -> file rifiutato,
+  client Windows 3.2.0 continua a leggere il file); `InfoPiattaforma`,
+  `InfoVersione.linux`, `piattaforma_pacchetto()`,
+  `file_attesi_piattaforma()`, `nome_script()`, `nome_archivio()`,
+  `info_pacchetto()`, `STATO_PACCHETTO_ASSENTE`, download per piattaforma;
+  estrazione sicura `estrai_pacchetto_tar` (12 file piatti
+  `FILE_ATTESI_LINUX`, rifiuto dir/link/hardlink/device/FIFO/traversal/
+  extra/mancanti/duplicati/oversize, staging `.tmp`, permessi 755 per
+  `TRILogos`/`avvia_trilogos.sh`/`installa_trilogos_desktop.sh` e 644 per gli
+  altri); script `/bin/sh` `applica_aggiornamento.sh` (variabili `TL_*`,
+  attesa `TL_PID`+`TL_PID_GENITORE` max 120 s, backup `cp -p`, 5 tentativi +
+  `cmp -s`, `copiati.txt`, rollback, esito JSON, log, riavvio via
+  `avvia_trilogos.sh`; `Popen` `/bin/sh` con `start_new_session`, mai
+  `shell=True`); `pulisci_residui` rimuove anche `.sh` e `.tar.gz`; nuova
+  `verifica_release_linux` (gate tar/permessi/URL), `verifica_release`
+  Windows invariata. I parametri `piattaforma` hanno default che riproducono
+  il ramo Windows.
+- **Packaging Linux (`packaging/linux/`)**: `TRILogos.spec` (PyInstaller
+  onefile solo GUI, `console=False`, `upx=False`, datas config+ico+png,
+  esclusi come Windows), `estrai_icona.py` (PNG 256x256 dall'ICO, sola
+  stdlib), `avvia_trilogos.sh` (launcher POSIX con fallback sorgente
+  `python3`), `trilogos.desktop` (template), `installa_trilogos_desktop.sh`
+  (voce utente `~/.local/share/applications/trilogos.desktop`, `--rimuovi`,
+  nessun root), `LEGGIMI_Linux.txt`, `assemble_portable.sh` (staging 12 file
+  + `TRILogos_<v>_linux_x86_64.tar.gz` deterministico 755/644, owner 0/0,
+  mtime fisso + `.sha256` + `version.json` esteso + gate
+  `verifica_release_linux`), `LEGGIMI.md`. Build nella VM Linux (PyInstaller
+  6.22.3); niente `llama-server` né modelli nel tar; niente pubblicazione.
+- **Test Linux**: `Test/test_linux.py` (percorsi XDG, runner/profiler/pulizia/
+  clienti POSIX con mock, sezione linux, controllo/download locale, tar
+  sicuro con rifiuti e permessi, script `/bin/sh` mock e sandbox POSIX, gate
+  Linux, helper GUI/font, packaging, i18n). 105 controlli esistenti verdi su
+  Windows + nuovi; i test sandbox `/bin/sh` sono saltati solo su Windows.
 
 ### Manutenzione
 - `.gitignore`: `Test/collaudi/` (evidenze di collaudo locali) escluso dal repo;

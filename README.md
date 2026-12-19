@@ -3,7 +3,7 @@
 [![Licenza: MIT](https://img.shields.io/badge/licenza-MIT-brightgreen?style=flat-square)](LICENSE)
 [![Versione](https://img.shields.io/badge/versione-3.2.0-f0b429?style=flat-square)](https://github.com/Strugiss/TRILogos/releases)
 [![Test](https://img.shields.io/badge/test-PASS-brightgreen?style=flat-square)]()
-[![Piattaforma](https://img.shields.io/badge/Windows-10%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)]()
+[![Piattaforma](https://img.shields.io/badge/Windows-10%2F11%20%C2%B7%20Linux%20x86__64-0078D6?style=flat-square&logo=windows&logoColor=white)]()
 [![BYOK](https://img.shields.io/badge/BYOK-local%20%2F%20cloud-8957e5?style=flat-square)]()
 
 ![TRILogos — user interface with the verified-answer flow](https://n47lab.altervista.org/triviumcad/immagini/TRILogos_v2.0.0_screenshot.png)
@@ -32,12 +32,16 @@ referenced (BYOK).
 - `requests>=2.34`
 - `pypdf>=4.0` (**required** — PDF attachment extraction)
 - `pymupdf` (optional — improved extraction for harder PDFs)
-- `llama.cpp` for the built-in engine (optional): `winget install ggml.llamacpp`
-  or set `TRILOGOS_LLAMA_DIR` to the folder containing `llama-server.exe`
-- Models for the built-in engine are stored in `%APPDATA%\TRILogos\modelli\`
+- `llama.cpp` for the built-in engine (optional): Windows `winget install ggml.llamacpp`
+  or `TRILOGOS_LLAMA_DIR`; Linux official Ubuntu x64 release, `TRILOGOS_LLAMA_DIR`,
+  PATH or `llama.cpp/` next to the bundle
+- Models for the built-in engine: `%APPDATA%\TRILogos\modelli\` on Windows,
+  `~/.local/share/TRILogos/modelli` on Linux
   (downloaded by the app; not distributed with the package)
-- Ollama for external local models (optional): `winget install Ollama.Ollama`
-  or https://ollama.com/download — then `ollama pull qwen2.5:3b`
+- Ollama for external local models (optional): Windows `winget install Ollama.Ollama`;
+  Linux `curl -fsSL https://ollama.com/install.sh | sh` — then `ollama pull qwen2.5:3b`
+- Linux source run: `python3` with `python3-tk` and `python3-requests`; the bundle uses
+  DejaVu Sans/Mono (Ubuntu 22.04)
 
 ## Installation
 ```bash
@@ -47,7 +51,8 @@ pip install -r requirements.txt
 python gui.py          # GUI
 python cli.py          # CLI test (mock, no keys)
 ```
-On Windows you can also double-click `AvviaTRILogos.bat`.
+On Windows you can also double-click `AvviaTRILogos.bat`; on Linux run
+`./avvia_trilogos.sh` (or `python3 gui.py` from source with `tkinter` and `requests`).
 
 Previous version: **2.0.0** installer - [download](https://n47lab.altervista.org/triviumcad/file/TRILogos_Setup_v2.0.0.exe).
 
@@ -89,7 +94,52 @@ Previous version: **2.0.0** installer - [download](https://n47lab.altervista.org
   outputs `portable\` and `Release\` (gitignored), ending with the
   `verifica_release` gate. See `packaging\LEGGIMI.md`.
 - **No new dependencies**: update module = standard library + `requests`;
-  update script = Windows `cmd.exe` only; `psutil` stays optional/excluded.
+  update script = Windows `cmd.exe` / Linux `/bin/sh`; `psutil` stays
+  optional/excluded.
+
+## Portable Linux x86_64 (3.2.0)
+- **Package**: `TRILogos_3.2.0_linux_x86_64.tar.gz` is a flat tarball with
+  12 files (`TRILogos` onefile GUI + `avvia_trilogos.sh`,
+  `trilogos.desktop`, `installa_trilogos_desktop.sh`, `LEGGIMI_Linux.txt`,
+  `README.md`, `TUTORIAL.md`, `TUTORIAL_EN.md`, `CHANGELOG.md`, `LICENSE`,
+  `icona_trilogos.png`, `config.json`), permissions 755 for `TRILogos`,
+  `avvia_trilogos.sh`, `installa_trilogos_desktop.sh` and 644 for the rest;
+  no `llama-server`, no models, no Windows `.ico`. Extract it into a user
+  folder and run `./avvia_trilogos.sh` (no installation, no root).
+  `./installa_trilogos_desktop.sh` adds a user menu entry
+  (`~/.local/share/applications/trilogos.desktop`), `--rimuovi` removes it.
+- **Data**: `dati/` next to `TRILogos` (same portable-first model as
+  Windows; fallback `${XDG_DATA_HOME:-~/.local/share}/TRILogos`,
+  `TRILOGOS_HOME` overrides). Built-in engine models and logs stay in
+  `~/.local/share/TRILogos/modelli` and `~/.local/share/TRILogos/log`
+  (shared between bundle and source, never touched by updates; the bundle is
+  not "everything on a USB stick" on Linux either).
+- **Built-in engine on Linux**: the package does not include `llama-server`
+  nor models. Use an official Linux x86_64 build of llama.cpp
+  (`github.com/ggml-org/llama.cpp/releases`): set `TRILOGOS_LLAMA_DIR`, put
+  `llama-server` in the PATH, or copy the folder to `llama.cpp/` next to
+  `TRILogos`; `.so` files next to the binary are found via `LD_LIBRARY_PATH`.
+  External clients work without it (Ollama on Linux:
+  `curl -fsSL https://ollama.com/install.sh | sh`; no winget/PowerShell).
+- **Updates on Linux**: the same `version.json` gains an optional
+  `linux-x86_64` section (`pacchetto`, `pacchetto_riserva`, `sha256`,
+  `dimensione`), fully compatible with Windows 3.2.0 clients. Download and
+  safe `tar.gz` extraction verify size/SHA-256 and the exact 12-file
+  allowlist, normalizing permissions 755/644. In the bundle, **Restart and
+  update** runs the generated `/bin/sh` script (`applica_aggiornamento.sh`):
+  waits for the app PIDs (max 120 s), backs up the current files in
+  `dati/Aggiornamenti/backup_<old>_<date>/`, copies with retries and `cmp -s`
+  verification, rolls back on failure and restarts via `avvia_trilogos.sh`;
+  `dati/` and `~/.local/share/TRILogos` are never touched. From source the
+  dialog shows guided instructions and *Open folder* (`xdg-open`).
+- **Linux build** (maintainers, inside a Linux VM — PyInstaller does not
+  cross-compile): `python3 packaging/linux/estrai_icona.py`,
+  `python3 -m PyInstaller --noconfirm --clean packaging/linux/TRILogos.spec`,
+  `sh packaging/linux/assemble_portable.sh "$HOME/TRILogos" "$HOME/TRILogos/dist" 3.2.0`;
+  outputs `dist_linux/` with the tar.gz, `.sha256`, extended `version.json`
+  and the `verifica_release_linux` gate. See `packaging/linux/LEGGIMI.md`.
+- **Linux tests**: `python3 Test/test_linux.py` (under `xvfb-run` for GUI
+  tests); the 105 pre-existing checks stay green on both platforms.
 
 ## Configuration
 - **First-run wizard (built-in engine)**: on first launch the guided window checks
