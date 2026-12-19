@@ -761,7 +761,15 @@ _MOTORE_TESTI = {
         "pul_esito": "Chiusi: {n} · non terminano: {k} · protetti: {p}",
         "pul_guadagno_reale": "VRAM libera: {prima} → {dopo} MiB "
                               "(guadagno reale {delta} MiB)",
-        "pul_pulsante_breve": "🧹 Pulisci HW",
+        "pul_pulsante_breve": "⚡ Pulisci rapido",
+        # N47 (06/10/2026): pulizia rapida automatica (una conferma secca)
+        "pul_rapida": "⚡ Pulizia rapida",
+        "pul_rapida_titolo": "TRILogos — Pulizia rapida",
+        "pul_rapida_conferma": "Libero la memoria dei modelli: chiudo {n} server "
+                               "llama-server?\nGuadagno stimato: {mib} MiB.\n\n{nomi}\n\n"
+                               "Chiusura gentile, nessun kill forzato; i modelli si "
+                               "ricaricano al bisogno.",
+        "pul_nessuno_proc": "Niente da liberare: nessun server di modelli (llama-server) attivo.",
         "cat_nome": "Nome", "cat_dim": "Dim.", "cat_fascia": "Fascia",
         "cat_input": "Input", "cat_output": "Output", "cat_licenza": "Licenza",
         "cat_scarica_sel": "⬇ Scarica selezionati",
@@ -808,7 +816,13 @@ _MOTORE_TESTI = {
         "pul_esito": "Closed: {n} · not terminating: {k} · protected: {p}",
         "pul_guadagno_reale": "Free VRAM: {prima} → {dopo} MiB "
                               "(real gain {delta} MiB)",
-        "pul_pulsante_breve": "🧹 Clean HW",
+        "pul_pulsante_breve": "⚡ Quick clean",
+        "pul_rapida": "⚡ Quick clean",
+        "pul_rapida_titolo": "TRILogos — Quick clean",
+        "pul_rapida_conferma": "Freeing model memory: close {n} llama-server "
+                               "processes?\nEstimated gain: {mib} MiB.\n\n{nomi}\n\n"
+                               "Gentle close, no forced kill; models reload on demand.",
+        "pul_nessuno_proc": "Nothing to free: no model server (llama-server) active.",
         "cat_nome": "Name", "cat_dim": "Size", "cat_fascia": "Tier",
         "cat_input": "Input", "cat_output": "Output", "cat_licenza": "License",
         "cat_scarica_sel": "⬇ Download selected",
@@ -1876,7 +1890,9 @@ class FinestraPulizia(tk.Toplevel):
         self._aggiorna()
 
     def _t(self, chiave):
-        return TESTI[self.app.lingua][chiave]
+        # Fallback EN per le lingue senza la chiave (design B2g: IT/EN + fallback)
+        return (TESTI[self.app.lingua].get(chiave)
+                or TESTI["en"].get(chiave) or chiave)
 
     def _costruisci(self):
         header = tk.Frame(self, bg=PALETTE["sfondo"])
@@ -1925,10 +1941,12 @@ class FinestraPulizia(tk.Toplevel):
         self._lbl_reale.pack(fill="x", padx=14)
         fondo = tk.Frame(self, bg=PALETTE["sfondo"])
         fondo.pack(fill="x", padx=12, pady=(6, 10), side="bottom")
+        PulsanteRotondo(fondo, testo=self._t("pul_rapida"),
+                        comando=self.app._pulizia_rapida).pack(side="left")
         PulsanteRotondo(fondo, testo=self._t("pul_aggiorna"),
-                        comando=self._aggiorna).pack(side="left")
+                        comando=self._aggiorna).pack(side="left", padx=8)
         PulsanteRotondo(fondo, testo=self._t("pul_chiudi_sel"),
-                        comando=self._chiudi_selezionati).pack(side="left", padx=8)
+                        comando=self._chiudi_selezionati).pack(side="left")
         PulsanteRotondo(fondo, testo=self._t("pul_annulla"),
                         comando=self.destroy).pack(side="right")
 
@@ -2202,6 +2220,7 @@ class TrilogoApp(Finestra):
         self._tok_ultimo_refresh = 0.0
         self._tok_fine_passo = False     # True tra fine passo e il successivo
         self._tok_out0 = 0               # token out a inizio passo (delta usage)
+        self._tok_ultimo = None          # N47: ultimo segmento tok/s, visibile anche a riposo
         # A13 rev. 17.1: base congelata del totale di sessione Σ (in+out reali
         # catturati a inizio passo; la stima del passo in corso si somma sopra).
         self._tok_sigma_base = 0
@@ -2389,6 +2408,74 @@ class TrilogoApp(Finestra):
         self._pulizia_fin = FinestraPulizia(
             self, al_termine=lambda profilo: self._aggiorna_perimetro_ui())
 
+    # ---- N47 (06/10/2026): pulizia HW rapida automatica ----
+    def _pulizia_rapida(self):
+        """Analizza, seleziona da sé le voci chiudibili (mai i protetti), UNA
+        conferma secca, chiusura gentile + stop dei server del motore, ri-misura
+        del guadagno reale. Mai kill forzato. Accesso: status bar e finestra."""
+        if getattr(self, "_pul_rapida_busy", False):
+            return
+        self._pul_rapida_busy = True
+        self.stato("🧹 pulizia rapida: analisi…")
+        threading.Thread(target=self._l_pulizia_rapida, daemon=True).start()
+
+    def _l_pulizia_rapida(self):
+        try:
+            dati = _pulizia.analizza()
+            # N47 (06/10/2026): SOLO risorse di inferenza (llama-server: motore
+            # interno e backend Ollama). MAI processi generici dell'utente
+            # (RAM alta o altre app GPU): l'elenco completo resta nella finestra.
+            voci = [v for v in dati["processi"]
+                    if not v["protetto"]
+                    and "llama-server" in (v["nome"] or "").lower()]
+            if not voci:
+                self._ui(self.stato, self._t_pul("pul_nessuno_proc"))
+                return
+            pid_list = [v["pid"] for v in voci]
+            guadagno = sum(v["guadagno_mib"] for v in voci)
+            nomi = ", ".join(sorted({v["nome"] for v in voci})[:6])
+            conferma = self._ui_val(self._conferma_rapida, len(pid_list),
+                                    guadagno, nomi)
+            if not conferma:
+                self._ui(self.stato, "🧹 pulizia rapida: annullata")
+                return
+            prima = _profiler.rileva()
+            _motore.ferma_tutti()
+            esiti = _pulizia.chiudi(pid_list)
+            time.sleep(1.0)  # il driver aggiorna la VRAM dopo la chiusura
+            profilo = _profiler.rileva()
+            self._ui(self._dopo_pulizia_rapida, esiti, prima, profilo)
+        except Exception as e:
+            self._ui(self.stato, f"🧹 pulizia rapida: errore ({e})")
+        finally:
+            self._pul_rapida_busy = False
+
+    def _t_pul(self, chiave):
+        """Testo pulizia nella lingua attiva (fallback EN, design B2g)."""
+        return (TESTI[self.lingua].get(chiave)
+                or TESTI["en"].get(chiave) or chiave)
+
+    def _conferma_rapida(self, n, mib, nomi):
+        """Conferma secca sul main thread (via _ui_val dal worker)."""
+        from tkinter import messagebox
+        return messagebox.askyesno(
+            self._t_pul("pul_rapida_titolo"),
+            self._t_pul("pul_rapida_conferma").format(n=n, mib=mib, nomi=nomi),
+            parent=self)
+
+    def _dopo_pulizia_rapida(self, esiti, prima, profilo):
+        chiusi = sum(1 for e in esiti if e["esito"] == "chiuso")
+        delta_txt = ""
+        if prima.vram_libera_mib is not None and profilo.vram_libera_mib is not None:
+            delta = profilo.vram_libera_mib - prima.vram_libera_mib
+            delta_txt = (f" · VRAM libera {prima.vram_libera_mib}"
+                         f"→{profilo.vram_libera_mib} MiB (Δ{delta:+d})")
+        try:
+            self._aggiorna_perimetro_ui()
+        except tk.TclError:
+            pass
+        self.stato(f"🧹 pulizia rapida: {chiusi} chiusi{delta_txt}")
+
     def _garanzia_motore(self):
         """B2f: se il canale usa voci del motore interno ma llama.cpp non è
         disponibile o un modello è sparito, avvisa e riporta il canale ai
@@ -2499,7 +2586,8 @@ class TrilogoApp(Finestra):
         except Exception:
             pass
         self._busy = False
-        # A13: fine lavoro (o annullo) -> il segmento tok/s sparisce.
+        # A13: fine lavoro (o annullo) -> il segmento tok/s resta visibile con
+        # l'ultimo valore (N47, 06/10/2026: contatore sempre visibile).
         self._tok_reset()
         for chiave in self.bottoni:
             self.bottoni[chiave].configure(state="normal")
@@ -2676,7 +2764,9 @@ class TrilogoApp(Finestra):
             bg=PALETTE["pannello"], fg=PALETTE["ambra"],
             font=("Segoe UI", 8, "bold"), cursor="hand2", padx=4)
         self._btn_pul_status.place(relx=1.0, rely=1.0, anchor="se", x=-6, y=-4)
-        self._btn_pul_status.bind("<Button-1>", lambda e: self._apri_pulizia_hw())
+        # N47 (06/10/2026): click = PULIZIA RAPIDA (conferma secca); la lista
+        # completa resta dalla finestra Opzioni e dalla guidata.
+        self._btn_pul_status.bind("<Button-1>", lambda e: self._pulizia_rapida())
         self._aggiorna_perimetro_ui()
         # riposizionamento (finestra ridimensionata / primo render)
         self.bind("<Configure>", lambda e: self._riposiziona_status(), add="+")
@@ -3064,28 +3154,30 @@ class TrilogoApp(Finestra):
 
     # ---- A13: contatore tok/s in tempo reale (status bar composta) ----
     def _componi_tok(self):
-        """Segmento '⚡ <n> tok/s' della status bar (solo durante l'elaborazione;
-        a riposo il segmento non compare). Formato italiano con virgola; '⚡ …'
-        prima del primo chunk; '0,0' a finestra vuota; '≈' davanti alla media
-        stimata (senza usage reale). In coda il totale di sessione Σ (A13
-        rev. 17.1) se > 0: '⚡ 42,3 tok/s · Σ 12.345'."""
-        if not self._busy:
-            return ""
-        if self._tok_fine_passo:
-            valore = self._metro.media()
-            if valore is None:
-                segmento = "⚡ …"
+        """Segmento '⚡ <n> tok/s · Σ <totale>' della status bar, SEMPRE visibile
+        (N47, 06/10/2026): durante l'elaborazione mostra il valore istantaneo o
+        la media del passo; a riposo resta l'ultimo valore noto ('⚡ 0,0 tok/s'
+        all'avvio). Formato italiano con virgola; '≈' davanti alla media stimata
+        (senza usage reale). Il totale di sessione Σ (A13 rev. 17.1) è sempre in
+        coda: '⚡ 42,3 tok/s · Σ 12.345'."""
+        if self._busy:
+            if self._tok_fine_passo:
+                valore = self._metro.media()
+                if valore is None:
+                    segmento = "⚡ …"
+                else:
+                    prefisso = "" if self._metro.media_reale() else "≈"
+                    segmento = f"⚡ {prefisso}{self._num_it(valore)} tok/s"
             else:
-                prefisso = "" if self._metro.media_reale() else "≈"
-                segmento = f"⚡ {prefisso}{self._num_it(valore)} tok/s"
+                istantaneo = self._metro.tok_s()
+                if istantaneo is None:
+                    segmento = "⚡ …"
+                else:
+                    segmento = f"⚡ {self._num_it(istantaneo)} tok/s"
+            self._tok_ultimo = segmento
         else:
-            istantaneo = self._metro.tok_s()
-            if istantaneo is None:
-                segmento = "⚡ …"
-            else:
-                segmento = f"⚡ {self._num_it(istantaneo)} tok/s"
-        sigma = self._componi_sigma()
-        return f"{segmento} · Σ {sigma}" if sigma else segmento
+            segmento = self._tok_ultimo or "⚡ 0,0 tok/s"
+        return f"{segmento} · Σ {self._componi_sigma()}"
 
     @staticmethod
     def _num_it(valore):
@@ -3104,18 +3196,18 @@ class TrilogoApp(Finestra):
         return tok.get("in", 0) + tok.get("out", 0)
 
     def _componi_sigma(self):
-        """Σ di sessione (A13 rev. 17.1): '' se <= 0 (segmento assente a inizio
-        flusso/riposo). Schema a base congelata: durante il passo
-        Σ = base (reali in+out) + stima del passo in corso; a passo chiuso
-        Σ = reali correnti di `token_totali` (l'usage del passo è già
+        """Σ di sessione (A13 rev. 17.1), SEMPRE visibile (N47, 06/10/2026):
+        '0' all'avvio. Schema a base congelata: durante il passo
+        Σ = base (reali in+out) + stima del passo in corso; a passo chiuso o a
+        riposo Σ = reali correnti di `token_totali` (l'usage del passo è già
         contabilizzato dal Canale: nessun doppio conteggio)."""
-        if self._tok_fine_passo:
-            somma = self._token_reali()
-        else:
+        if self._busy and not self._tok_fine_passo:
             somma = self._tok_sigma_base + self._metro.token_stimati()
+        else:
+            somma = self._token_reali()
         intero = int(round(somma))
         if intero <= 0:
-            return ""
+            return "0"
         return self._num_migliaia(intero)
 
     def _tok_alimenta(self, pezzo):
@@ -3337,9 +3429,7 @@ class TrilogoApp(Finestra):
             self._ui(self.c_finale.scrivi, finale)
             self._ui(self.c_b.scrivi, t["rev_b"] + "\n" + revisione)
             self._ui(self._aggiorna, t["fine_ok"], PALETTE["verde"])
-            _passo("cross-check")
             self._esegui_cross(contesto)
-            _passo("cross-check", finito=True)
             # V2: avviso visibile se qualche risposta è stata troncata dal cap token
             if getattr(self.canale, "troncamenti", 0):
                 self._ui(self.stato,
@@ -3412,7 +3502,6 @@ class TrilogoApp(Finestra):
                                      cfg=cfg, evento=evento)
             self.ultimo_finale = esito.risposta
             self._ui(self.c_finale.scrivi, esito.risposta)
-            self._ui(self.stato, "🔎 cross-check…")
             self.dibattito_risultato = {"convergito": True}
             self._esegui_cross({"domanda": domanda})
             self._ui(self.c_finale.scrivi, self._riga_confidenza(esito, cfg))
@@ -3508,12 +3597,14 @@ class TrilogoApp(Finestra):
             return
         threading.Thread(target=self._l_cross, daemon=True).start()
 
-    def _esegui_cross(self, contesto):
+    def _esegui_cross(self, contesto, manuale=False):
         """Cross-check (passo 6): legge la risposta univoca dalla colonna finale
         (via _ui_val se chiamato dal worker), la sottopone al verificatore bambino
-        (chiamata di rete NEL WORKER) e scrive verdetto+metriche via _ui.
-        try/except interno: errore -> _scrivi_errore via _ui, mai propagato.
-        Usato sia dal pulsante autonomo sia dalla chiusura del flusso completo."""
+        (chiamata di rete NEL WORKER) e registra verdetto+metriche.
+        N47 (06/10/2026): nel flusso automatico il cross-check è SILENZIOSO
+        (nessun avviso né verdetto visibile; esito in ultimo_verdetto/stato);
+        avviso e verdetto si mostrano SOLO quando è lanciato a mano (🛡).
+        try/except interno: errore -> _scrivi_errore via _ui, mai propagato."""
         try:
             finale = getattr(self, "ultimo_finale", "") or ""
             if not finale or finale.startswith("ERRORE"):
@@ -3522,21 +3613,25 @@ class TrilogoApp(Finestra):
                 self.ultimo_punti = ""
                 self._ui(self.c_finale.scrivi, "Nessuna risposta univoca da verificare: esegui prima il flusso.")
                 return
-            self._ui(self.c_finale.scrivi, "\n[🛡 CROSS-CHECK in corso …]")
+            if manuale:
+                self._ui(self.c_finale.scrivi, "\n[🛡 CROSS-CHECK in corso …]")
             risultato = self.canale.cross_check(contesto, finale)
-            self._ui(self.c_finale.scrivi,
-                     self._riga_verdetto(risultato, self._non_convergente()) + "\n" + risultato["testo"])
+            if manuale:
+                self._ui(self.c_finale.scrivi,
+                         self._riga_verdetto(risultato, self._non_convergente()) + "\n" + risultato["testo"])
             # A11.2: la VERSIONE PULITA di C sostituisce la risposta finale se CONFERMATA
             versione_pulita = risultato.get("versione_pulita") or ""
             if risultato["verdetto"] == "CONFERMATA" and versione_pulita:
                 self.ultimo_finale = versione_pulita
-                self._ui(self.c_finale.scrivi, "[RISPOSTA FINALE PULITA]\n" + versione_pulita)
+                if manuale:
+                    self._ui(self.c_finale.scrivi, "[RISPOSTA FINALE PULITA]\n" + versione_pulita)
             else:
                 self.ultimo_finale = finale
             self.ultimo_punti = risultato["testo"]
             self.ultimo_verdetto = risultato["verdetto"]
             self._messaggio_finale = "cross-check completato"
-            self._ui(self.stato, "cross-check completato")
+            if manuale:
+                self._ui(self.stato, "cross-check completato")
         except Exception as e:
             self._ui(self._scrivi_errore, e)
 
@@ -3559,7 +3654,7 @@ class TrilogoApp(Finestra):
         t = TESTI[self.lingua]
         try:
             contesto = self._contesto_step()
-            self._esegui_cross(contesto)
+            self._esegui_cross(contesto, manuale=True)
         except Exception as e:
             self._ui(self._scrivi_errore, e)
         finally:

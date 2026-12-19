@@ -445,15 +445,10 @@ class Canale:
         return ruolo + "\n\n" + VINCOLI_REGISTRO
 
     def _vincolo_formato(self):
-        """Istruzione di formato della risposta finale (A11 rev. 7): due sezioni
-        RISPOSTA:/FORMULA: per i profili rigorosi ('risposta_formula'); stringa
-        vuota per i profili 'semplice'."""
-        if self.formato_risposta != "risposta_formula":
-            return ""
-        return ("Scrivi ESATTAMENTE due sezioni, ciascuna con l'etichetta in maiuscolo a inizio riga:\n"
-                "RISPOSTA: <testo finale secco, 1-3 frasi, senza meta-testo>\n"
-                "FORMULA: <formula/calcolo/derivazione usata; per domande non numeriche, il metodo in 1-3 passi>\n"
-                "Nessun'altra sezione; la FORMULA deve essere coerente con la RISPOSTA.")
+        """N47 (06/10/2026): la risposta univoca è TESTO UNICO, conforme alle
+        risposte di tutti gli altri client — nessuna etichetta RISPOSTA:/FORMULA:
+        in output. Funzione mantenuta come punto unico (sempre stringa vuota)."""
+        return ""
 
     def _finale_non_convergente(self, contesto, bozza, posizione_b, posizione_c=None,
                                 verifica_c=None, con_c=True, on_chunk=None):
@@ -495,8 +490,6 @@ class Canale:
                                 "'VERSIONE PULITA: <testo>' (solo il testo finale) PRIMA della riga "
                                 "del verdetto. Indica la posizione migliore con una riga "
                                 "'MIGLIORE: A|B|C' (solo se le posizioni divergono). ")
-                if self.formato_risposta == "risposta_formula":
-                    istruzione_c += ("Verifica la correttezza della RISPOSTA e della FORMULA. ")
                 istruzione_c += ("Se è fattualmente corretta rispondi esattamente: APPROVO. "
                                  "Altrimenti elenca gli errori.")
                 testo_c = self._chiama(self.C, self._con_lingua([
@@ -802,8 +795,6 @@ class Canale:
         verificatore = self.C if self._attivo_3 else self.B
         ruolo_verificatore = self.ruolo_c if self._attivo_3 else self.ruolo_b
         domanda = contesto.get("domanda", "") if isinstance(contesto, dict) else ""
-        istruzione_formato = ("Verifica la correttezza della RISPOSTA e della FORMULA. "
-                              if self.formato_risposta == "risposta_formula" else "")
         testo = self._chiama(verificatore, self._con_lingua([
             {"ruolo": "system", "contenuto": self._system_pulito(
                 ruolo_verificatore, VINCOLI_PULIZIA_C, FEW_SHOT_PULIZIA_C)},
@@ -817,7 +808,6 @@ class Canale:
                 "Non fidarti di numeri, segni, date, citazioni, soglie: controllali tutti. "
                 "Elenca TUTTI i modi in cui questa risposta potrebbe essere falsa. "
                 "Per ogni affermazione scrivi: [SUPPORTATO] oppure [NON SUPPORTATO]. "
-                + istruzione_formato +
                 "Se la risposta contiene meta-testo, marcature o ripetizioni, fornisci una "
                 "riga 'VERSIONE PULITA: <testo>' (solo il testo finale, stesso contenuto) "
                 "PRIMA della riga del verdetto. "
@@ -900,9 +890,6 @@ class Canale:
                         "APPROVO (una parola). Se è fuori tema, incompleta o sbagliata, rivedila: "
                         "in quel caso rispondi con il solo testo finale, senza citare la domanda, il "
                         "dibattito o i ruoli.")
-        if self._vincolo_formato():
-            istruzioni_b += (" Approva SOLO se la bozza contiene ENTRAMBE le sezioni RISPOSTA: e "
-                             "FORMULA:, coerenti e pulite.")
         revisione = self._chiama(self.B, self._con_lingua([
             {"ruolo": "system", "contenuto": self._system_pulito(self.ruolo_b)},
             {"ruolo": "user", "contenuto":
@@ -916,8 +903,6 @@ class Canale:
             try:
                 istruzione_c = ("Verifica con scetticismo radicale la coerenza fattuale della risposta "
                                 "contro la domanda del supervisore. ")
-                if self.formato_risposta == "risposta_formula":
-                    istruzione_c += ("Verifica la correttezza della RISPOSTA e della FORMULA. ")
                 istruzione_c += ("Se è fattualmente corretta rispondi esattamente: APPROVO. "
                                  "Altrimenti elenca gli errori da correggere.")
                 verifica_c = self._chiama(self.C, self._con_lingua([
@@ -1018,9 +1003,6 @@ class Canale:
                         "verificatore, rispondi esattamente e SOLO: APPROVO (una parola). Altrimenti "
                         "rivedila: rispondi con il solo testo finale, "
                         "senza citare la domanda, il dibattito o i ruoli.")
-        if self._vincolo_formato():
-            istruzioni_b += (" Approva SOLO se contiene ENTRAMBE le sezioni RISPOSTA: e FORMULA:, "
-                             "coerenti e pulite.")
         revisione = self._chiama(self.B, self._con_lingua([
             {"ruolo": "system", "contenuto": self._system_pulito(self.ruolo_b)},
             {"ruolo": "user", "contenuto":
@@ -1033,8 +1015,6 @@ class Canale:
             candidato = revisione if not approvata_b else nuovo_a
             istruzione_c = ("Verifica con scetticismo radicale la coerenza fattuale della risposta "
                             "contro la domanda del supervisore. ")
-            if self.formato_risposta == "risposta_formula":
-                istruzione_c += "Verifica la correttezza della RISPOSTA e della FORMULA. "
             istruzione_c += ("Se è fattualmente corretta rispondi esattamente: "
                              "APPROVO. Altrimenti elenca gli errori ancora presenti.")
             verifica_c = self._chiama(self.C, self._con_lingua([

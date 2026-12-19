@@ -1,8 +1,9 @@
 # TRILogos — test di pulizia delle risposte univoche (A11 rev. 8)
 """Regex di riferimento dei pattern vietati (classi C1-C8 del design A11) su
-risposte reali: 0 pattern nei casi normali; per i profili rigorosi verifica la
-presenza delle sezioni RISPOSTA: e FORMULA:; controlla l'assenza di blocchi
-"Posizione [ABC]" e del vecchio blocco NON-CONSENSO nel corpo.
+risposte reali: 0 pattern nei casi normali; verifica l'ASSENZA delle etichette
+RISPOSTA:/FORMULA: (N47 06/10/2026: la risposta è testo unico come in tutti gli
+altri client); controlla l'assenza di blocchi "Posizione [ABC]" e del vecchio
+blocco NON-CONSENSO nel corpo.
 
 Uso:
   python Test/test_pulizia.py file <percorso.md|json ...>  -> conta i pattern nei file
@@ -28,6 +29,8 @@ PATTERN = (
     ("C2-ruolo", r"(?i)\bruolo [abc]\s*:"),
     ("C3-preambolo", r"(?i)^\s*(certo|ecco|ciao)[,!]?"),
     ("C3-cortesia", r"(?i)(non esitare a chiedere|spero di esserti stato utile|se hai altre domande)"),
+    ("C9-etichetta-risposta", r"(?im)^\s*RISPOSTA\s*:"),
+    ("C9-etichetta-formula", r"(?im)^\s*FORMULA\s*:"),
 )
 
 
@@ -42,21 +45,13 @@ def conta(testo):
     return righe, totale
 
 
-def sezioni_presenti(testo):
-    """(RISPOSTA presente, FORMULA presente) per i profili rigorosi."""
-    t = (testo or "").upper()
-    return ("RISPOSTA:" in t, "FORMULA:" in t)
-
-
 def valuta(testo, rigoroso=True):
-    """Riepilogo: pattern totali, conteggio Posizione, sezioni (se rigoroso)."""
+    """Riepilogo: pattern totali, conteggio Posizione, etichette C9 (se rigoroso)."""
     righe, tot = conta(testo)
     posizioni = sum(n for nome, n in righe if "posizione" in nome)
     info = {"pattern_totali": tot, "posizioni": posizioni}
     if rigoroso:
-        r, f = sezioni_presenti(testo)
-        info["risposta"] = r
-        info["formula"] = f
+        info["etichette"] = sum(n for nome, n in righe if "etichetta" in nome)
     return info
 
 
@@ -146,15 +141,15 @@ def modalita_live(n=3):
         info = valuta(testo, rigoroso=True)
         totale += info["pattern_totali"]
         print(f"domanda {i}: {info['pattern_totali']} pattern vietati "
-              f"(RISPOSTA {info['risposta']}, FORMULA {info['formula']}, "
+              f"(etichette {info['etichette']}, "
               f"verdetto {esito['verdetto']}, pulizia {esito['metriche'].get('pulizia', '?')})")
     print(f"TOTALE pattern vietati: {totale}")
     return totale
 
 
 def modalita_nonconsenso(n=1):
-    """NON-CONSENSO forzato (convergito=False): la zona C resta RISPOSTA+FORMULA,
-    senza blocchi Posizione/meta-testo (percorso guidato rev. 8)."""
+    """NON-CONSENSO forzato (convergito=False): la zona C resta testo unico
+    (niente etichette), senza blocchi Posizione/meta-testo (percorso guidato rev. 8)."""
     canale = _canale("veloce", rigoroso=True)
     totale = 0
     for i in range(1, n + 1):
@@ -168,7 +163,7 @@ def modalita_nonconsenso(n=1):
         info = valuta(finale, rigoroso=True)
         totale += info["pattern_totali"]
         print(f"non-consenso {i}: {info['pattern_totali']} pattern vietati, "
-              f"posizioni: {info['posizioni']} (RISPOSTA {info['risposta']}, FORMULA {info['formula']})")
+              f"posizioni: {info['posizioni']} (etichette {info['etichette']})")
     print(f"TOTALE pattern vietati: {totale}")
     return totale
 
