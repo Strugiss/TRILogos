@@ -26,6 +26,7 @@ dist/
 build/
 *.egg-info/
 portable/
+dist_linux/
 Release/
 Aggiornamenti/
 

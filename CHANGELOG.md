@@ -175,9 +175,34 @@ Registro delle versioni di TRILogos — tutte le modifiche rilevanti.
   Linux, helper GUI/font, packaging, i18n). 105 controlli esistenti verdi su
   Windows + nuovi; i test sandbox `/bin/sh` sono saltati solo su Windows.
 
+### Fix del collaudo Linux (19/12/2026, D-LX1–D-LX9)
+- **D-LX1 (bloccante)**: `font_misura()` in `LabGUI/labgui.py`, Font Tk di
+  misura condiviso per root (cache sulla root, creato una volta e mai
+  distrutto finche' vive l'app) usato da `rounded.PulsanteRotondo` (init,
+  disegno, configure) e da `Pill`: niente Font temporanei per pulsante;
+  elimina il SIGSEGV di Tk 8.6.12 in `metrics("linespace")` aprendo Opzioni
+  su Linux; misure/geometrie invariate su Windows.
+- **D-LX2**: `_sandbox_sh` (`Test/test_linux.py`) imposta 755/644 espliciti
+  sui file dello staging e del target: test verdi anche con umask 0002.
+- **D-LX3**: sync VM (§6.3 punto 2 e `packaging/linux/LEGGIMI.md`) esteso a
+  `AGENTS.md`, `pyproject.toml` e `Release/` completa (zip Windows, `.sha256`,
+  `version.json`, senza `sito_trilogos/`).
+- **D-LX4**: `test_gate_release_reale_se_presente` salta con motivo se
+  `Release/` e' parziale (manca il pacchetto Windows o il `.sha256`), esegue
+  il gate se completa.
+- **D-LX5**: `test_percorsi` isola `os.makedirs` nella verifica di
+  `cartella_utente("sessioni")` da sorgente: nessuna `sessioni/` creata nel
+  progetto.
+- **D-LX7**: `assemble_portable.sh` normalizza CRLF→LF nelle copie di staging
+  dei membri testuali (README, CHANGELOG, TUTORIAL, LICENSE, ...): zero CR
+  nei testi del tar, sorgenti tracciati non toccati.
+- **D-LX8**: `.gitignore` include `dist_linux/`.
+- **D-LX9**: `core/runner_llama.py` apre il log `llama-server-<porta>.log` in
+  append con riga di intestazione di avvio (niente troncamento a ogni avvio).
+
 ### Manutenzione
 - `.gitignore`: `Test/collaudi/` (evidenze di collaudo locali) escluso dal repo;
-  aggiunti `portable/`, `Release/`, `Aggiornamenti/`.
+  aggiunti `portable/`, `dist_linux/`, `Release/`, `Aggiornamenti/`.
 
 ## [3.1.0] - 2026-10-06
 
