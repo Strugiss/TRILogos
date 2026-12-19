@@ -28,7 +28,16 @@ from core import percorsi  # noqa: E402
 
 @contextmanager
 def ambiente(**valori):
-    """Imposta (o rimuove, con None) variabili d'ambiente e le ripristina."""
+    """Imposta (o rimuove, con None) variabili d'ambiente e le ripristina.
+    Se e' indicato LOCALAPPDATA e manca XDG_DATA_HOME, isola anche
+    XDG_DATA_HOME accanto (POSIX: mai la home reale nei test)."""
+    if "LOCALAPPDATA" in valori and "XDG_DATA_HOME" not in valori:
+        locale = valori.get("LOCALAPPDATA")
+        if locale:
+            valori["XDG_DATA_HOME"] = os.path.join(
+                os.path.dirname(str(locale)), "xdg")
+        else:
+            valori["XDG_DATA_HOME"] = None
     vecchie = {chiave: os.environ.get(chiave) for chiave in valori}
     for chiave, valore in valori.items():
         if valore is None:
@@ -158,7 +167,10 @@ class TestCongelato(unittest.TestCase):
             locale = tmp / "local"
             with ambiente(TRILOGOS_HOME=None, LOCALAPPDATA=str(locale)), \
                     congelato(exe):
-                atteso = locale / "TRILogos"
+                # fallback: %LOCALAPPDATA%\TRILogos su Windows,
+                # $XDG_DATA_HOME/TRILogos su POSIX (PL-2, PL-16)
+                atteso = ((locale if os.name == "nt"
+                           else tmp / "xdg") / "TRILogos")
                 self.assertTrue(_stesso(percorsi.cartella_dati(), atteso))
                 self.assertTrue(atteso.is_dir())
                 self.assertTrue(_stesso(

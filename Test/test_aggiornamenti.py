@@ -128,15 +128,17 @@ def setUpModule():
     home = radice / "home"
     home.mkdir()
     (radice / "appdata" / "TRILogos" / "modelli").mkdir(parents=True)
+    (radice / "xdg" / "TRILogos" / "modelli").mkdir(parents=True)
     (home / "config.json").write_text(
         json.dumps(_config_collaudo()), encoding="utf-8")
     (home / "stato.json").write_text(
         json.dumps({"byok_splash": True, "primo_flusso_ok": True}),
         encoding="utf-8")
-    for chiave in ("TRILOGOS_HOME", "APPDATA"):
+    for chiave in ("TRILOGOS_HOME", "APPDATA", "XDG_DATA_HOME"):
         _ENV_SALVATE[chiave] = os.environ.get(chiave)
     os.environ["TRILOGOS_HOME"] = str(home)
     os.environ["APPDATA"] = str(radice / "appdata")
+    os.environ["XDG_DATA_HOME"] = str(radice / "xdg")
 
 
 def tearDownModule():
@@ -1001,6 +1003,7 @@ class TestScriptEResidui(unittest.TestCase):
             "TL_TARGET": str(target),
             "TL_BACKUP": str(backup),
             "TL_ZIP": str(zip_path),
+            "TL_TAR": str(zip_path),
             "TL_EXE": "",
             "TL_LOG": str(log),
             "TL_ESITO": str(esito),
@@ -1012,50 +1015,101 @@ class TestScriptEResidui(unittest.TestCase):
     def test_prepara_script_ascii_e_avvio(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            script = base / "applica_aggiornamento.cmd"
-            prepara_script_aggiornamento(
-                base / "staging", base / "target", base / "backup",
-                base / "zip.zip", script, base / "esito.json",
-                base / "log.txt")
-            contenuto = script.read_bytes()
-            contenuto.decode("ascii")
-            for nome in FILE_ATTESI:
-                self.assertIn(nome.encode("ascii"), contenuto)
-            self.assertNotIn(str(base).encode("ascii"), contenuto)
-            for atteso in (b"GTR 120", b"TRILogos.exe", b"attesa_timeout",
-                           b"rollback_fallito", b"staging_incompleta",
-                           b"backup_fallito", b"copia_fallita",
-                           b"verifica_fallita", b"TL_STAGING",
-                           b"fc /b", b"copiati.txt"):
-                self.assertIn(atteso, contenuto)
-            self.assertNotIn(b"LD_", contenuto)
-            self.assertNotIn(b"LocalDesk", contenuto)
-            with unittest.mock.patch(
-                    "core.aggiornamenti.subprocess.Popen") as popen:
-                popen.return_value = object()
-                uscita = avvia_script_aggiornamento(
-                    script, {"TL_STAGING": "x"}, base)
-                self.assertIs(uscita, popen.return_value)
-            args, kwargs = popen.call_args
-            self.assertEqual(args[0], ["cmd.exe", "/d", "/c", str(script)])
-            self.assertNotIn("shell", kwargs)
-            self.assertEqual(kwargs["cwd"], str(base))
-            self.assertEqual(kwargs["env"]["TL_STAGING"], "x")
-            self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
-            self.assertIs(kwargs["stdout"], subprocess.DEVNULL)
-            self.assertIs(kwargs["stderr"], subprocess.DEVNULL)
-            self.assertTrue(kwargs["close_fds"])
-            self.assertEqual(
-                kwargs["creationflags"], subprocess.CREATE_NO_WINDOW)
-            # OSError all'avvio: lo script viene eliminato e si solleva
-            with unittest.mock.patch(
-                    "core.aggiornamenti.subprocess.Popen",
-                    side_effect=OSError("avvio negato")) as popen_err:
-                with self.assertRaises(ErroreAggiornamento) as ctx:
-                    avvia_script_aggiornamento(script, {}, base)
-            self.assertEqual(ctx.exception.codice, "agg_err_avvio_script")
-            self.assertNotIn("shell", popen_err.call_args[1])
-            self.assertFalse(script.exists())
+            if os.name == "nt":
+                script = base / "applica_aggiornamento.cmd"
+                prepara_script_aggiornamento(
+                    base / "staging", base / "target", base / "backup",
+                    base / "zip.zip", script, base / "esito.json",
+                    base / "log.txt")
+                contenuto = script.read_bytes()
+                contenuto.decode("ascii")
+                for nome in FILE_ATTESI:
+                    self.assertIn(nome.encode("ascii"), contenuto)
+                self.assertNotIn(str(base).encode("ascii"), contenuto)
+                for atteso in (b"GTR 120", b"TRILogos.exe", b"attesa_timeout",
+                               b"rollback_fallito", b"staging_incompleta",
+                               b"backup_fallito", b"copia_fallita",
+                               b"verifica_fallita", b"TL_STAGING",
+                               b"fc /b", b"copiati.txt"):
+                    self.assertIn(atteso, contenuto)
+                self.assertNotIn(b"LD_", contenuto)
+                self.assertNotIn(b"LocalDesk", contenuto)
+                with unittest.mock.patch(
+                        "core.aggiornamenti.subprocess.Popen") as popen:
+                    popen.return_value = object()
+                    uscita = avvia_script_aggiornamento(
+                        script, {"TL_STAGING": "x"}, base)
+                    self.assertIs(uscita, popen.return_value)
+                args, kwargs = popen.call_args
+                self.assertEqual(args[0], ["cmd.exe", "/d", "/c", str(script)])
+                self.assertNotIn("shell", kwargs)
+                self.assertEqual(kwargs["cwd"], str(base))
+                self.assertEqual(kwargs["env"]["TL_STAGING"], "x")
+                self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+                self.assertIs(kwargs["stdout"], subprocess.DEVNULL)
+                self.assertIs(kwargs["stderr"], subprocess.DEVNULL)
+                self.assertTrue(kwargs["close_fds"])
+                self.assertEqual(
+                    kwargs["creationflags"], subprocess.CREATE_NO_WINDOW)
+                # OSError all'avvio: lo script viene eliminato e si solleva
+                with unittest.mock.patch(
+                        "core.aggiornamenti.subprocess.Popen",
+                        side_effect=OSError("avvio negato")) as popen_err:
+                    with self.assertRaises(ErroreAggiornamento) as ctx:
+                        avvia_script_aggiornamento(script, {}, base)
+                self.assertEqual(ctx.exception.codice, "agg_err_avvio_script")
+                self.assertNotIn("shell", popen_err.call_args[1])
+                self.assertFalse(script.exists())
+            else:
+                # POSIX: stesso test sul template /bin/sh (PL-9, PL-16)
+                script = base / "applica_aggiornamento.sh"
+                prepara_script_aggiornamento(
+                    base / "staging", base / "target", base / "backup",
+                    base / "tar.tar.gz", script, base / "esito.json",
+                    base / "log.txt", piattaforma="linux-x86_64")
+                contenuto = script.read_bytes()
+                contenuto.decode("ascii")
+                self.assertNotIn(b"\r", contenuto)
+                self.assertTrue(contenuto.startswith(b"#!/bin/sh\n"))
+                self.assertIn(b"set -u", contenuto)
+                for nome in aggiornamenti.FILE_ATTESI_LINUX:
+                    self.assertIn(nome.encode("ascii"), contenuto)
+                self.assertNotIn(str(base).encode("ascii"), contenuto)
+                for atteso in (b"TL_STAGING", b"cp -p", b"cmp -s", b"120",
+                               b"attesa_timeout", b"rollback_fallito",
+                               b"staging_incompleta", b"backup_fallito",
+                               b"copia_fallita", b"verifica_fallita",
+                               b"copiati.txt", b"TL_PID_GENITORE"):
+                    self.assertIn(atteso, contenuto)
+                self.assertNotIn(b"LD_", contenuto)
+                self.assertNotIn(b"LocalDesk", contenuto)
+                with unittest.mock.patch(
+                        "core.aggiornamenti.subprocess.Popen") as popen:
+                    popen.return_value = object()
+                    uscita = avvia_script_aggiornamento(
+                        script, {"TL_STAGING": "x"}, base,
+                        piattaforma="linux-x86_64")
+                    self.assertIs(uscita, popen.return_value)
+                args, kwargs = popen.call_args
+                self.assertEqual(args[0], ["/bin/sh", str(script)])
+                self.assertNotIn("shell", kwargs)
+                self.assertEqual(kwargs["cwd"], str(base))
+                self.assertEqual(kwargs["env"]["TL_STAGING"], "x")
+                self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+                self.assertIs(kwargs["stdout"], subprocess.DEVNULL)
+                self.assertIs(kwargs["stderr"], subprocess.DEVNULL)
+                self.assertTrue(kwargs["close_fds"])
+                self.assertTrue(kwargs["start_new_session"])
+                self.assertNotIn("creationflags", kwargs)
+                with unittest.mock.patch(
+                        "core.aggiornamenti.subprocess.Popen",
+                        side_effect=OSError("avvio negato")) as popen_err:
+                    with self.assertRaises(ErroreAggiornamento) as ctx:
+                        avvia_script_aggiornamento(
+                            script, {}, base, piattaforma="linux-x86_64")
+                self.assertEqual(ctx.exception.codice, "agg_err_avvio_script")
+                self.assertNotIn("shell", popen_err.call_args[1])
+                self.assertFalse(script.exists())
 
     def test_script_sandbox_ok(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1063,26 +1117,43 @@ class TestScriptEResidui(unittest.TestCase):
             target = base / "target"
             staging = base / "staging"
             backup = base / "backup"
-            target.mkdir()
-            staging.mkdir()
-            for nome in FILE_ATTESI:
-                (target / nome).write_bytes(("vecchio " + nome).encode())
-                (staging / nome).write_bytes(("nuovo " + nome).encode())
+            nomi = (FILE_ATTESI if os.name == "nt"
+                    else aggiornamenti.FILE_ATTESI_LINUX)
+            eseguibili = (() if os.name == "nt"
+                          else aggiornamenti.ESEGUIBILI_LINUX)
+            for cartella, prefisso in ((target, "vecchio "),
+                                       (staging, "nuovo ")):
+                cartella.mkdir()
+                for nome in nomi:
+                    (cartella / nome).write_bytes(
+                        (prefisso + nome).encode())
+                    if nome in eseguibili:
+                        os.chmod(cartella / nome, 0o755)
             esito = base / "esito.json"
             log = base / "log.txt"
-            zip_path = base / nome_archivio("3.3.0")
-            zip_path.write_bytes(b"zip")
-            script = base / "applica_aggiornamento.cmd"
-            prepara_script_aggiornamento(
-                staging, target, backup, zip_path, script, esito, log)
+            if os.name == "nt":
+                script = base / "applica_aggiornamento.cmd"
+                zip_path = base / nome_archivio("3.3.0")
+                zip_path.write_bytes(b"zip")
+                prepara_script_aggiornamento(
+                    staging, target, backup, zip_path, script, esito, log)
+                comando = ["cmd.exe", "/d", "/c", str(script)]
+            else:
+                script = base / "applica_aggiornamento.sh"
+                zip_path = base / nome_archivio("3.3.0", "linux-x86_64")
+                zip_path.write_bytes(b"zip")
+                prepara_script_aggiornamento(
+                    staging, target, backup, zip_path, script, esito, log,
+                    piattaforma="linux-x86_64")
+                comando = ["/bin/sh", str(script)]
             ambiente = self._ambiente_script(
                 base, staging, target, backup, zip_path, script, esito, log)
             proc = subprocess.run(
-                ["cmd.exe", "/d", "/c", str(script)], env=ambiente,
-                cwd=str(target), timeout=30, capture_output=True)
+                comando, env=ambiente,
+                cwd=str(target), timeout=60, capture_output=True)
             self.assertEqual(proc.returncode, 0,
                              proc.stdout + proc.stderr)
-            for nome in FILE_ATTESI:
+            for nome in nomi:
                 self.assertEqual(
                     (target / nome).read_bytes(),
                     ("nuovo " + nome).encode(), nome)
@@ -1103,27 +1174,48 @@ class TestScriptEResidui(unittest.TestCase):
             target = base / "target"
             staging = base / "staging"
             backup = base / "backup"
-            target.mkdir()
-            staging.mkdir()
-            for nome in FILE_ATTESI:
-                (target / nome).write_bytes(("vecchio " + nome).encode())
-                (staging / nome).write_bytes(("nuovo " + nome).encode())
-            # secondo file in staging non copiabile: directory al suo posto
-            secondo = FILE_ATTESI[1]
-            (staging / secondo).unlink()
-            (staging / secondo).mkdir()
-            (staging / secondo / "x").write_bytes(b"x")
+            nomi = (FILE_ATTESI if os.name == "nt"
+                    else aggiornamenti.FILE_ATTESI_LINUX)
+            eseguibili = (() if os.name == "nt"
+                          else aggiornamenti.ESEGUIBILI_LINUX)
+            for cartella, prefisso in ((target, "vecchio "),
+                                       (staging, "nuovo ")):
+                cartella.mkdir()
+                for nome in nomi:
+                    (cartella / nome).write_bytes(
+                        (prefisso + nome).encode())
+                    if nome in eseguibili:
+                        os.chmod(cartella / nome, 0o755)
+            secondo = nomi[1]
+            if os.name == "nt":
+                # secondo file in staging non copiabile: directory al suo posto
+                (staging / secondo).unlink()
+                (staging / secondo).mkdir()
+                (staging / secondo / "x").write_bytes(b"x")
+            else:
+                # POSIX: target in sola lettura 0444 (cp -p fallisce)
+                os.chmod(target / secondo, 0o444)
             esito = base / "esito.json"
             log = base / "log.txt"
-            zip_path = base / nome_archivio("3.3.0")
-            zip_path.write_bytes(b"zip")
-            script = base / "applica_aggiornamento.cmd"
-            prepara_script_aggiornamento(
-                staging, target, backup, zip_path, script, esito, log)
+            if os.name == "nt":
+                script = base / "applica_aggiornamento.cmd"
+                zip_path = base / nome_archivio("3.3.0")
+                zip_path.write_bytes(b"zip")
+                prepara_script_aggiornamento(
+                    staging, target, backup, zip_path, script, esito, log)
+                comando = ["cmd.exe", "/d", "/c", str(script)]
+            else:
+                script = base / "applica_aggiornamento.sh"
+                zip_path = base / nome_archivio("3.3.0", "linux-x86_64")
+                zip_path.write_bytes(b"zip")
+                prepara_script_aggiornamento(
+                    staging, target, backup, zip_path, script, esito, log,
+                    piattaforma="linux-x86_64")
+                comando = ["/bin/sh", str(script)]
             ambiente = self._ambiente_script(
                 base, staging, target, backup, zip_path, script, esito, log)
             proc = subprocess.run(
-                ["cmd.exe", "/d", "/c", str(script)], env=ambiente,
+                comando, env=ambiente,
                 cwd=str(target), timeout=60, capture_output=True)
             self.assertEqual(proc.returncode, 1,
                              proc.stdout + proc.stderr)
@@ -1132,7 +1224,7 @@ class TestScriptEResidui(unittest.TestCase):
             self.assertEqual(dati["versione"], "3.3.0")
             self.assertIn(dati["errore"],
                           ("copia_fallita", "verifica_fallita"))
-            for nome in FILE_ATTESI:
+            for nome in nomi:
                 self.assertEqual(
                     (target / nome).read_bytes(),
                     ("vecchio " + nome).encode(), nome)
@@ -1145,30 +1237,48 @@ class TestScriptEResidui(unittest.TestCase):
             target = base / "target"
             staging = base / "staging"
             backup = base / "backup"
+            nomi = (FILE_ATTESI if os.name == "nt"
+                    else aggiornamenti.FILE_ATTESI_LINUX)
+            eseguibili = (() if os.name == "nt"
+                          else aggiornamenti.ESEGUIBILI_LINUX)
             target.mkdir()
             staging.mkdir()
-            for nome in FILE_ATTESI:
+            for nome in nomi:
                 (target / nome).write_bytes(("vecchio " + nome).encode())
                 if nome != "TUTORIAL.md":
                     (staging / nome).write_bytes(
                         ("nuovo " + nome).encode())
+                    if nome in eseguibili:
+                        os.chmod(staging / nome, 0o755)
+                if nome in eseguibili:
+                    os.chmod(target / nome, 0o755)
             esito = base / "esito.json"
             log = base / "log.txt"
-            zip_path = base / nome_archivio("3.3.0")
-            zip_path.write_bytes(b"zip")
-            script = base / "applica_aggiornamento.cmd"
-            prepara_script_aggiornamento(
-                staging, target, backup, zip_path, script, esito, log)
+            if os.name == "nt":
+                script = base / "applica_aggiornamento.cmd"
+                zip_path = base / nome_archivio("3.3.0")
+                zip_path.write_bytes(b"zip")
+                prepara_script_aggiornamento(
+                    staging, target, backup, zip_path, script, esito, log)
+                comando = ["cmd.exe", "/d", "/c", str(script)]
+            else:
+                script = base / "applica_aggiornamento.sh"
+                zip_path = base / nome_archivio("3.3.0", "linux-x86_64")
+                zip_path.write_bytes(b"zip")
+                prepara_script_aggiornamento(
+                    staging, target, backup, zip_path, script, esito, log,
+                    piattaforma="linux-x86_64")
+                comando = ["/bin/sh", str(script)]
             ambiente = self._ambiente_script(
                 base, staging, target, backup, zip_path, script, esito, log)
             proc = subprocess.run(
-                ["cmd.exe", "/d", "/c", str(script)], env=ambiente,
-                cwd=str(target), timeout=30, capture_output=True)
+                comando, env=ambiente,
+                cwd=str(target), timeout=60, capture_output=True)
             self.assertEqual(proc.returncode, 1)
             dati = json.loads(esito.read_text(encoding="utf-8"))
             self.assertEqual(dati["esito"], "rollback")
             self.assertEqual(dati["errore"], "staging_incompleta")
-            for nome in FILE_ATTESI:
+            for nome in nomi:
                 self.assertEqual(
                     (target / nome).read_bytes(),
                     ("vecchio " + nome).encode(), nome)
@@ -1209,11 +1319,15 @@ class TestScriptEResidui(unittest.TestCase):
             inesistente = base / "Nuova"
             self.assertEqual(pulisci_residui(inesistente, "3.2.0"), [])
             self.assertFalse(inesistente.exists())
-            # residui
+            # residui (Windows .cmd/.zip e Linux .sh/.tar.gz)
             (cartella / "applica_aggiornamento.cmd").write_text(
+                "x", encoding="utf-8")
+            (cartella / "applica_aggiornamento.sh").write_text(
                 "x", encoding="utf-8")
             (cartella / "x.part").write_text("x", encoding="utf-8")
             (cartella / nome_archivio("3.2.0")).write_text(
+                "z", encoding="utf-8")
+            (cartella / nome_archivio("3.2.0", "linux-x86_64")).write_text(
                 "z", encoding="utf-8")
             (cartella / "3.3.0").mkdir()
             (cartella / "3.2.0").mkdir()
@@ -1223,8 +1337,12 @@ class TestScriptEResidui(unittest.TestCase):
             rimossi = pulisci_residui(cartella, "3.2.0")
             self.assertFalse(
                 (cartella / "applica_aggiornamento.cmd").exists())
+            self.assertFalse(
+                (cartella / "applica_aggiornamento.sh").exists())
             self.assertFalse((cartella / "x.part").exists())
             self.assertFalse((cartella / nome_archivio("3.2.0")).exists())
+            self.assertFalse((cartella / nome_archivio(
+                "3.2.0", "linux-x86_64")).exists())
             self.assertFalse((cartella / "3.3.0").exists())
             self.assertTrue((cartella / "3.2.0").exists())
             self.assertFalse((cartella / "3.0.0.tmp").exists())
@@ -1235,6 +1353,7 @@ class TestScriptEResidui(unittest.TestCase):
             self.assertTrue((cartella / "estraneo.txt").exists())
             self.assertTrue((cartella / "aggiornamento.log").exists())
             self.assertIn("applica_aggiornamento.cmd", rimossi)
+            self.assertIn("applica_aggiornamento.sh", rimossi)
             self.assertIn("x.part", rimossi)
 
     def test_pulisci_residui_rimuove_cartella_vuota(self):
@@ -1549,7 +1668,7 @@ def _info_gui(versione="3.3.0"):
 def _staging_completo(cartella):
     cartella = Path(cartella)
     cartella.mkdir(parents=True, exist_ok=True)
-    for nome in FILE_ATTESI:
+    for nome in aggiornamenti.file_attesi_piattaforma():
         (cartella / nome).write_bytes(b"nuovo " + nome.encode())
     return cartella
 
@@ -1950,7 +2069,7 @@ class TestGUIAggiornamenti(unittest.TestCase):
             zip_atteso = Path(percorsi.cartella_dati()) / "Aggiornamenti" / nome_archivio("3.3.0")
 
             def finto_scarica(info_arg, cartella, progress=None, cancel=None,
-                              timeout=None, on_sorgente=None):
+                              timeout=None, on_sorgente=None, **extra):
                 if on_sorgente:
                     on_sorgente(0, info_arg.pacchetto)
                 if progress:
@@ -1969,7 +2088,9 @@ class TestGUIAggiornamenti(unittest.TestCase):
                     unittest.mock.patch.object(
                         mod, "in_eseguibile", return_value=True):
                 app._worker_download_aggiornamento(info, app._agg_cancel)
-            estrai.assert_called_once_with(zip_atteso, staging_atteso)
+            estrai.assert_called_once_with(
+                zip_atteso, staging_atteso,
+                piattaforma=mod.piattaforma_pacchetto())
             self.assertIsNone(app._win_progresso_agg)
             self.assertFalse(app._agg_in_corso)
             self.assertIsNotNone(app._win_pronto_agg)
@@ -1998,7 +2119,10 @@ class TestGUIAggiornamenti(unittest.TestCase):
                              mod.TESTI["it"]["agg_annulla"])
             testo = app._txt_pronto_agg.get("1.0", "end-1c")
             self.assertIn("3.3.0", testo)
-            self.assertIn("Aggiornamenti\\3.3.0\\", testo)
+            if os.name == "nt":
+                self.assertIn("Aggiornamenti\\3.3.0\\", testo)
+            else:
+                self.assertIn("Aggiornamenti/3.3.0/", testo)
             self.assertIn("backup_3.2.0_", testo)
             self.assertEqual(app._lbl_fonte_pronto_agg.cget("text"),
                              info.pacchetto)
@@ -2061,9 +2185,13 @@ class TestGUIAggiornamenti(unittest.TestCase):
                              mod.TESTI["it"]["agg_chiusura"])
             args, _kwargs = avvia.call_args
             ambiente = args[1]
-            for chiave in ("TL_STAGING", "TL_TARGET", "TL_BACKUP", "TL_ZIP",
-                           "TL_EXE", "TL_LOG", "TL_ESITO", "TL_VERSIONE",
-                           "TL_VECCHIA"):
+            chiavi = ["TL_STAGING", "TL_TARGET", "TL_BACKUP", "TL_EXE",
+                      "TL_LOG", "TL_ESITO", "TL_VERSIONE", "TL_VECCHIA"]
+            if os.name == "nt":
+                chiavi.append("TL_ZIP")
+            else:
+                chiavi.extend(["TL_TAR", "TL_PID", "TL_PID_GENITORE"])
+            for chiave in chiavi:
                 self.assertIn(chiave, ambiente)
             self.assertEqual(ambiente["TL_STAGING"], str(staging))
             self.assertEqual(ambiente["TL_VERSIONE"], "3.3.0")
@@ -2071,8 +2199,15 @@ class TestGUIAggiornamenti(unittest.TestCase):
             self.assertTrue(ambiente["TL_BACKUP"].startswith(
                 str(Path(percorsi.cartella_dati()) / "Aggiornamenti"
                     / "backup_3.2.0_")))
-            self.assertTrue(ambiente["TL_EXE"].endswith("TRILogos.exe"))
-            self.assertEqual(ambiente["TL_ZIP"], str(zip_path))
+            self.assertTrue(ambiente["TL_EXE"].endswith(
+                "TRILogos.exe" if os.name == "nt" else "avvia_trilogos.sh"))
+            if os.name == "nt":
+                self.assertEqual(ambiente["TL_ZIP"], str(zip_path))
+            else:
+                self.assertEqual(ambiente["TL_TAR"], str(zip_path))
+                self.assertEqual(ambiente["TL_PID"], str(os.getpid()))
+                self.assertEqual(ambiente["TL_PID_GENITORE"],
+                                 str(os.getppid()))
             # il target e' la cartella programma (radice da sorgente nei test)
             self.assertEqual(ambiente["TL_TARGET"], str(BASE_DIR))
         finally:
@@ -2099,7 +2234,7 @@ class TestGUIAggiornamenti(unittest.TestCase):
                 self.assertEqual(prep.call_count, 0)
             # staging completo, ma avvio script fallisce: script eliminato,
             # errore mostrato, nessuna chiusura pianificata
-            for nome in FILE_ATTESI:
+            for nome in aggiornamenti.file_attesi_piattaforma():
                 (staging / nome).write_bytes(b"nuovo")
             with unittest.mock.patch.object(
                     mod.messagebox, "showerror") as errore, \
@@ -2113,7 +2248,8 @@ class TestGUIAggiornamenti(unittest.TestCase):
                 self.assertEqual(errore.call_count, 1)
                 self.assertFalse(after.called)
             script = (Path(percorsi.cartella_dati()) / "Aggiornamenti"
-                      / "applica_aggiornamento.cmd")
+                      / aggiornamenti.nome_script(
+                          aggiornamenti.piattaforma_pacchetto()))
             self.assertFalse(script.exists())
         finally:
             app.destroy()
@@ -2139,10 +2275,16 @@ class TestGUIAggiornamenti(unittest.TestCase):
                              mod.TESTI["it"]["agg_pronto_apri_cartella"])
             self.assertEqual(app._btn_chiudi_pronto_agg._testo,
                              mod.TESTI["it"]["agg_chiudi"])
-            with unittest.mock.patch(
-                    "os.startfile", create=True) as startfile:
-                app._btn_apri_cartella_agg._clicca(None)
-                startfile.assert_called_once_with(str(staging))
+            if os.name == "nt":
+                with unittest.mock.patch(
+                        "os.startfile", create=True) as startfile:
+                    app._btn_apri_cartella_agg._clicca(None)
+                    startfile.assert_called_once_with(str(staging))
+            else:
+                with unittest.mock.patch.object(
+                        mod, "_apri_nel_file_manager") as apri:
+                    app._btn_apri_cartella_agg._clicca(None)
+                    apri.assert_called_once_with(staging)
             app._btn_chiudi_pronto_agg._clicca(None)
             self.assertIsNone(app._win_pronto_agg)
         finally:
@@ -2208,7 +2350,8 @@ class TestGUIAggiornamenti(unittest.TestCase):
             self.assertIn(
                 mod.TESTI["it"]["agg_esito_codice_rollback_fallito"],
                 messaggio)
-            self.assertIn("Aggiornamenti\\", messaggio)
+            self.assertIn("Aggiornamenti\\" if os.name == "nt"
+                          else "Aggiornamenti/", messaggio)
             self.assertFalse(esito_path.exists())
             # esito malformato: consumato senza messaggi
             esito_path.write_text("rotto", encoding="utf-8")
