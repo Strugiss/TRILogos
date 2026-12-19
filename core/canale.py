@@ -98,7 +98,19 @@ def _sanifica(testo):
     t = _PREFISSI_RIGA.sub("", testo)
     t = _ETICHETTE_STRUTTURA.sub("", t)
     t = _RIGA_APPROVO.sub("", t)
-    t = re.sub(r"[ \t]+", " ", t)
+    # Preserva l'INDENTAZIONE (codice e liste): normalizza solo gli spazi
+    # interni alla riga. Il collasso globale spazi/tab distruggeva il codice
+    # generato (IndentationError, collaudo GUI 2026-12-01).
+    righe = []
+    for riga in t.splitlines():
+        if not riga.strip():
+            righe.append("")
+            continue
+        m = re.match(r"[ \t]*", riga)
+        indent = m.group(0)
+        corpo = re.sub(r"[ \t]+", " ", riga[len(indent):])
+        righe.append(indent + corpo)
+    t = "\n".join(righe)
     t = re.sub(r"\n{3,}", "\n\n", t)
     return t.strip()
 
