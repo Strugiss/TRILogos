@@ -45,6 +45,29 @@ FONT = (font_famiglia(), 10)
 FONT_B = (font_famiglia(), 10, "bold")
 FONT_H = (font_famiglia(), 11, "bold")
 
+_FONT_MISURA = "_labgui_font_misura"
+
+
+def font_misura(master, mono=False, size=10, weight="bold"):
+    """Font Tk di misura condiviso per root (D-LX1): un solo Font per
+    (famiglia, dimensione, peso), creato alla prima richiesta e tenuto vivo
+    sulla root finche' vive l'app (niente Font temporanei per pulsante/pill:
+    su Linux/Tk 8.6.12 il metrics() di Font effimeri andava in SIGSEGV).
+    Stessa famiglia di font_famiglia (Segoe UI/Consolas su Windows, DejaVu
+    Sans/Mono su Linux): misure e geometrie invariate."""
+    root = master._root()
+    cache = getattr(root, _FONT_MISURA, None)
+    if cache is None:
+        cache = {}
+        setattr(root, _FONT_MISURA, cache)
+    chiave = (bool(mono), int(size), str(weight))
+    font = cache.get(chiave)
+    if font is None:
+        font = tkfont.Font(root=root, family=font_famiglia(mono),
+                           size=size, weight=weight)
+        cache[chiave] = font
+    return font
+
 
 def _punti_arrotondati(r, w, h):
     """Lista punti ESATTA di rounded.py per il rettangolo arrotondato smooth:
@@ -433,7 +456,7 @@ class Pill(tk.Canvas):
         self._raggio = raggio
         self._padx = padx
         self._pady = pady
-        self._font = tkfont.Font(root=master, family=font_famiglia(), size=10, weight="bold")
+        self._font = font_misura(master)
         altezza = self._font.metrics("linespace") + 2 * pady + 4
         larghezza = self._font.measure(testo) + 2 * padx + 4
         super().__init__(master, width=larghezza, height=altezza,
