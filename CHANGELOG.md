@@ -200,7 +200,7 @@ Registro delle versioni di TRILogos — tutte le modifiche rilevanti.
 - **D-LX9**: `core/runner_llama.py` apre il log `llama-server-<porta>.log` in
   append con riga di intestazione di avvio (niente troncamento a ogni avvio).
 
-### Fix del retest Linux (19/12/2026, D-LX12)
+### Fix del retest Linux (19/12/2026, D-LX11–D-LX12)
 - **D-LX12 (bloccante funzionale)**: `core/aggiornamenti.py` `ambiente_rilancio()`:
   lo script di aggiornamento (`avvia_script_aggiornamento`) riceve un ambiente
   ripulito dalle variabili del bootloader PyInstaller (`_PYI_*`, `_MEIPASS2`) e
@@ -210,6 +210,10 @@ Registro delle versioni di TRILogos — tutte le modifiche rilevanti.
   corrente e riparte da solo (prima: `[PYI-…:ERROR] Failed to load Python
   shared library`, rc 255 silenzioso). Test unitari su ambiente sporco e sul
   Popen; valido anche per Windows.
+- **D-LX11 (basso)**: `gui.py` `_AGG_TESTI`: newline reali (`\n`) in
+  `agg_pronto_testo_linux` e `agg_pronto_manuale_linux` nelle 7 lingue
+  (prima doppio escape `\\n` visibile nei dialoghi di pronto Linux). Test i18n:
+  nessun backslash-n letterale nelle chiavi `agg_*`.
 
 ### Manutenzione
 - `.gitignore`: `Test/collaudi/` (evidenze di collaudo locali) escluso dal repo;

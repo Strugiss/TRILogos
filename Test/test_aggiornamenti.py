@@ -1645,6 +1645,23 @@ class TestI18n(unittest.TestCase):
                        "agg_err_data"):
             self.assertIn(codice, base)
 
+
+    def test_nessun_newline_letterale_agg(self):
+        """D-LX11: i testi agg_* non contengono la sequenza letterale
+        backslash-n (doppio escape): le andate a capo sono newline veri."""
+        mod = self._mod()
+        for lingua in self.LINGUE:
+            for chiave, valore in mod._AGG_TESTI[lingua].items():
+                self.assertNotIn("\\n", valore, (lingua, chiave))
+            for chiave, valore in mod.TESTI[lingua].items():
+                if chiave.startswith("agg_"):
+                    self.assertNotIn("\\n", valore, (lingua, chiave))
+        for lingua in self.LINGUE:
+            for chiave in ("agg_pronto_testo_linux",
+                           "agg_pronto_manuale_linux"):
+                self.assertIn("\n", mod._AGG_TESTI[lingua][chiave],
+                              (lingua, chiave))
+
     def test_fallback_italiano_per_chiave(self):
         mod = self._mod()
         # simula la fusione con una chiave mancante in una lingua:
