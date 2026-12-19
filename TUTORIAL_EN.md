@@ -157,6 +157,36 @@ The checklist updates itself with every tick.
   `pymupdf` (optional); `llama.cpp` (optional) for the built-in engine.
 - Token counter in the status bar: `token: X in / Y out` + calls executed.
 
+## Portable Windows and updates
+- **Portable**: the `TRILogos_3.2.0_portable_win64.zip` archive is extracted into
+  any folder and started with a double click on `TRILogos.exe` (no
+  installation, no admin rights). Data lives in `dati\` next to the exe
+  (`config.json` seeded from the template on first run, `.env`, `clienti.json`,
+  `stato.json`, `timeline.json`, `sessioni\`, `Aggiornamenti\` on demand); if
+  that folder is not writable, `%LOCALAPPDATA%\TRILogos` is used;
+  `TRILOGOS_HOME` overrides the data folder. Built-in engine models stay in
+  `%APPDATA%\TRILogos\modelli\`.
+- **Built-in engine**: `llama-server` is not bundled; TRILogos uses the
+  installed one (`winget install ggml.llamacpp`, PATH, `TRILOGOS_LLAMA_DIR`)
+  or a `llama.cpp\` folder next to the exe. External clients work without any
+  backend.
+- **Updates**: Options has the `⬆ Updates…` bar with the Updates window
+  (installed version, «Check for updates», privacy notice, status). The
+  check starts ONLY from the button: it contacts `n47lab.altervista.org`
+  (primary) and `github.com` (fallback) with GET requests only and no personal
+  data. When a new version exists, the details dialog opens (version, date,
+  notes, size, full SHA-256, URLs): «Cancel» is the default and the
+  download starts only on «Download». During download: progress bar,
+  «Cancel download», size and SHA-256 verification, safe extraction with
+  an exact 9-file allowlist. In the portable, «Update ready» offers
+  «Restart and update» (confirmation if processing or an engine server is
+  active): TRILogos closes, the current files are saved in
+  `dati\Aggiornamenti\backup_<old>_<date>\`, replaced and verified, with
+  automatic rollback on failure; the new version restarts and shows the
+  outcome once. Data in `dati\` is never touched. From source (`python
+  gui.py`) the dialog shows the verified files with «Open folder» and
+  manual instructions.
+
 ## Troubleshooting
 | Problem | Solution |
 |---|---|

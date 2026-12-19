@@ -41,8 +41,57 @@ Registro delle versioni di TRILogos — tutte le modifiche rilevanti.
   impacchettata prima del `Text` con espansione: resta dentro il bordo ed è
   cliccabile alla sua dimensione (collaudo GUI 19/12/2026, D6).
 
+### Portable Windows e auto-aggiornamento
+- **Portable onefile** (`packaging/`): `TRILogos.spec` (PyInstaller onefile,
+  `console=False`, icona, niente UPX, `psutil` escluso), `build_portable.ps1`
+  (coerenza versione → PyInstaller → staging `portable\` → zip piatto
+  `Release\TRILogos_3.2.0_portable_win64.zip` → `.sha256` → `version.json` →
+  copie in `Release\sito_trilogos\` → gate `verifica_release`), `config.json`
+  template pulito (modelli `A = B = C = qwen2.5:3b`, niente
+  `formato_risposta`, nessun flag runtime né percorsi/chiavi),
+  `LEGGIMI_Portable.txt`, `LEGGIMI.md`, `version_note.txt`.
+- **Percorsi portable-first (`core/percorsi.py`)**: da sorgente la radice del
+  progetto (comportamento storico); da congelato `dati\` accanto all'exe se
+  scrivibile, altrimenti `%LOCALAPPDATA%\TRILogos`; override `TRILOGOS_HOME`;
+  `resource_path`; semina del solo `config.json` se manca (mai `.env`,
+  `clienti.json`, `stato.json`, `timeline.json`, `sessioni\`). Adottato da
+  `gui.py` (CONFIG, `.env`, profili locali, icona), `core/stato.py`,
+  `timeline.py`, `canale.py`, `clienti.py`, `agenti.py`, `runner_llama.py`,
+  `cli.py`; le costanti pubbliche restano invariate.
+- **Guardia `sys.stdout`/`sys.stderr`** in `gui.py` (build windowed con
+  `console=False`).
+- **Auto-aggiornamento (`core/aggiornamenti.py`, solo stdlib + `requests`)**:
+  controllo SOLO su richiesta (nessuna rete all'avvio), `version.json` a 7
+  campi con URL incrociati sito (primario per la versione) ↔ GitHub (primario
+  per il pacchetto), limiti (JSON 64 KiB, pacchetto 256 MiB, estratto 512 MiB,
+  file 128 MiB, note 2000 caratteri) e timeout `(5, 10)`/`(10, 30)` s;
+  download `.part` con SHA-256 incrementale e fallback alla riserva
+  (l'annullamento utente non attiva il fallback); estrazione sicura con
+  allowlist piatta dei 9 file (staging `.tmp` → `<versione>\`); script `.cmd`
+  ASCII puro con variabili `TL_*` (attesa uscita `TRILogos.exe` max 120 s,
+  backup, copia con tentativi + `fc /b`, rollback, esito JSON, log, riavvio;
+  `cmd.exe /d /c` + `CREATE_NO_WINDOW`, mai `shell=True`); consumo unico
+  dell'esito e pulizia residui; gate `verifica_release` (solo disco).
+- **GUI aggiornamenti**: barra dedicata in Opzioni (`⬆ Aggiornamenti…`),
+  `FinestraAggiornamenti` (versione, «Controlla aggiornamenti», privacy,
+  stato, Chiudi; nessuna rete all'apertura), dialoghi dettagli (note,
+  SHA-256 completa, URL, Annulla default) / progresso (barra, Annulla
+  download) / pronto (portable: Annulla / Riavvia e aggiorna con conferme;
+  sorgente: Apri cartella / Chiudi), worker demoni + coda UI, annullo alla
+  chiusura, esito all'avvio; i18n `_AGG_TESTI` completo nelle 7 lingue con
+  fallback italiano per chiave.
+- **Config**: `formato_risposta` rimossa da `config.json` di progetto e dal
+  template (il parametro resta accettato da `Canale` come no-op
+  retro-compatibile).
+- **Test**: nuovi `Test/test_percorsi.py` e `Test/test_aggiornamenti.py`
+  (server HTTP locale `127.0.0.1:0` con guardia host, nessuna rete reale,
+  sandbox `.cmd` ok/rollback, gate, i18n, GUI con mock, sonda layout Opzioni
+  nelle 7 lingue); `Test/test_sanifica.py` autosufficiente con fixture inline
+  e controllo opzionale non fallente sul file reale.
+
 ### Manutenzione
-- `.gitignore`: `Test/collaudi/` (evidenze di collaudo locali) escluso dal repo.
+- `.gitignore`: `Test/collaudi/` (evidenze di collaudo locali) escluso dal repo;
+  aggiunti `portable/`, `Release/`, `Aggiornamenti/`.
 
 ## [3.1.0] - 2026-10-06
 

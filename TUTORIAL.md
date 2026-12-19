@@ -158,6 +158,37 @@ La checklist si aggiorna da sola a ogni spunta.
   `pymupdf` (opzionale); `llama.cpp` (opzionale) per il motore interno.
 - Contatore token nella barra di stato: `token: X in / Y out` + chiamate eseguite.
 
+## Portable Windows e aggiornamenti
+- **Portable**: lo ZIP `TRILogos_3.2.0_portable_win64.zip` si estrae in una
+  cartella qualsiasi e si avvia con doppio clic su `TRILogos.exe` (nessuna
+  installazione, nessun admin). I dati stanno in `dati\` accanto all'exe
+  (`config.json` seminato dal template al primo avvio, `.env`, `clienti.json`,
+  `stato.json`, `timeline.json`, `sessioni\`, `Aggiornamenti\`); se la
+  cartella non e' scrivibile si usa `%LOCALAPPDATA%\TRILogos`; `TRILOGOS_HOME`
+  forza la cartella dati. I modelli del motore interno restano in
+  `%APPDATA%\TRILogos\modelli\`.
+- **Motore interno**: il pacchetto non include `llama-server`; si usa quello
+  installato (`winget install ggml.llamacpp`, PATH, `TRILOGOS_LLAMA_DIR`) o
+  una cartella `llama.cpp\` accanto all'exe. I client esterni funzionano
+  senza backend.
+- **Aggiornamenti**: in Opzioni c'e' la barra `⬆ Aggiornamenti…` con
+  la finestra Aggiornamenti (versione installata, «Controlla aggiornamenti»,
+  informativa privacy, stato). Il controllo parte SOLO dal pulsante: contatta
+  `n47lab.altervista.org` (primario) e `github.com` (riserva) con sole GET e
+  nessun dato personale. Se c'e' una nuova versione si apre il dialogo
+  dettagli (versione, data, note, dimensione, SHA-256 completa, URL):
+  «Annulla» e' il default, si scarica solo con «Scarica».
+  Durante il download: barra di avanzamento, «Annulla download»,
+  verifica di dimensione e SHA-256, estrazione sicura con allowlist esatta dei
+  9 file. Nel portable «Aggiornamento pronto» offre «Riavvia e
+  aggiorna» (conferma se c'e' un'elaborazione o un server del motore
+  attivo): TRILogos si chiude, i file attuali vengono salvati in
+  `dati\Aggiornamenti\backup_<vecchia>_<data>\`, sostituiti e verificati, con
+  rollback automatico in caso di errore; la nuova versione riparte da sola e
+  al primo avvio mostra l'esito. I dati in `dati\` non vengono toccati. Da
+  sorgente (`python gui.py`) il dialogo mostra i file verificati con
+  «Apri cartella» e le istruzioni manuali.
+
 ## Risoluzione problemi
 | Problema | Soluzione |
 |---|---|

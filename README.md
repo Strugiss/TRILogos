@@ -49,7 +49,47 @@ python cli.py          # CLI test (mock, no keys)
 ```
 On Windows you can also double-click `AvviaTRILogos.bat`.
 
-Previous version: **2.0.0** installer — [download](https://n47lab.altervista.org/triviumcad/file/TRILogos_Setup_v2.0.0.exe).
+Previous version: **2.0.0** installer - [download](https://n47lab.altervista.org/triviumcad/file/TRILogos_Setup_v2.0.0.exe).
+
+## Portable Windows and updates (3.2.0)
+- **Portable package**: `TRILogos_3.2.0_portable_win64.zip` is a flat ZIP with
+  9 files (`TRILogos.exe` onefile + `README.md`, `TUTORIAL.md`,
+  `TUTORIAL_EN.md`, `CHANGELOG.md`, `LICENSE`, `icona_trilogos.ico`,
+  `LEGGIMI_Portable.txt`, `config.json`). Extract it anywhere and run
+  `TRILogos.exe`: no installation, no admin rights. The executable is not
+  code-signed (SmartScreen: *More info → Run anyway*); SHA-256 is published.
+- **Data**: from the portable, user data lives in `dati\` next to the exe
+  (`config.json` seeded from the template on first run and never overwritten,
+  `.env`, `clienti.json`, `stato.json`, `timeline.json`, `sessioni\`,
+  `profili_locali.json`, `Aggiornamenti\` on demand). If that folder is not
+  writable it falls back to `%LOCALAPPDATA%\TRILogos`; `TRILOGOS_HOME`
+  overrides the data folder. From source, paths stay the project root.
+- **Built-in engine models**: still in `%APPDATA%\TRILogos\modelli\`
+  (downloaded by the guided window; never in the package, never touched by
+  updates). `llama-server` is not bundled: use `winget install ggml.llamacpp`,
+  `TRILOGOS_LLAMA_DIR`, or a `llama.cpp\` folder next to `TRILogos.exe`;
+  external clients work without it.
+- **Updates on request only**: Options → `⬆ Aggiornamenti…` opens the Updates
+  window (installed version, *Check for updates*, privacy notice, status).
+  No network connection at startup. The check reads `version.json` (7 fields)
+  from the site (primary) or GitHub (fallback) using GET only; the update
+  details dialog shows version, date, notes, size, full SHA-256 and URLs
+  (*Cancel* is the default; the download starts only on *Download*). Download
+  shows progress and can be cancelled, verifies size and SHA-256 incrementally,
+  falls back to the mirror on errors, and extracts safely against an exact
+  9-file allowlist. In the portable, *Update ready* offers **Restart and
+  update**: the current files are backed up in
+  `dati\Aggiornamenti\backup_<old>_<date>\`, replaced with copy retries and
+  `fc /b` verification, with automatic rollback on failure; the new version
+  restarts and reports the outcome once. `dati\` and `%APPDATA%\TRILogos` are
+  never touched. From source, the dialog shows the verified files folder with
+  *Open folder* and manual instructions.
+- **Build** (maintainers): `pip install pyinstaller`, then
+  `powershell -ExecutionPolicy Bypass -File packaging\build_portable.ps1`;
+  outputs `portable\` and `Release\` (gitignored), ending with the
+  `verifica_release` gate. See `packaging\LEGGIMI.md`.
+- **No new dependencies**: update module = standard library + `requests`;
+  update script = Windows `cmd.exe` only; `psutil` stays optional/excluded.
 
 ## Configuration
 - **First-run wizard (built-in engine)**: on first launch the guided window checks
