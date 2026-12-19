@@ -19,14 +19,15 @@ final verdict on the answer.
 6. **Unanimous answer**: one shared position, approved by **B+C**.
 7. **🛡 C cross-check**: the verifier checks every claim of the answer against the
    context (attachments or system roles), marks `[SUPPORTATO]`/`[NON SUPPORTATO]`,
-   and gives the **verdict**.
+   and gives the **verdict**. In the automatic flow the cross-check is silent
+   (outcome recorded, e.g. for saving); press 🛡 Cross-check to see verdict and points.
 8. **💾 Save session**: saves JSON + Markdown and registers the event in the timeline (T0, T1, …).
 
 If the verdict is **DA_CORREGGERE**, press **✏️ Correggi**: the answer is re-queued
 to the channel together with the verifier's points and the cross-check is re-run
 (max 3 reruns; user action, never automatic). If the debate does not converge, the
-C panel still shows the clean final answer (RISPOSTA + FORMULA for rigorous
-profiles); the divergent positions are preserved in the session report (verbale).
+C panel still shows the clean final answer (single text, without
+RISPOSTA/FORMULA labels); the divergent positions are preserved in the session report (verbale).
 
 ## Essential controls
 | Button | What it does |
@@ -164,6 +165,6 @@ The checklist updates itself with every tick.
 | Network timeout | Increase the timeouts in config.json → rete, or use a local model |
 | llama.cpp missing | The built-in engine stays off: `winget install ggml.llamacpp` or `TRILOGOS_LLAMA_DIR`, or use external clients |
 | Download interrupted | Re-run the download: it resumes from the `.parziale` file (HTTP Range) and verifies the checksum at the end |
-| Pulisci HW | Only proposals with an estimated gain; no automatic closing: select and confirm |
+| Pulisci HW | (status bar, ⚡ Pulisci rapido) model servers only: one firm confirmation, graceful closing, real gain; the guided window with selection and confirmation stays in Options → Clean hardware |
 
 N47Lab — 2026-10-06 (TRILogos 3.0 «ARCA Engine»)

@@ -19,14 +19,15 @@ dà il verdetto finale sulla risposta.
 6. **Risposta univoca**: una sola posizione condivisa, approvata da **B+C**.
 7. **🛡 Cross-check di C**: il verificatore controlla ogni affermazione della risposta
    contro il contesto (allegati o ruoli di sistema), marca `[SUPPORTATO]`/`[NON SUPPORTATO]`
-   e dà il **verdetto**.
+   e dà il **verdetto**. Nel flusso automatico il cross-check è silenzioso (esito
+   registrato, es. per il salvataggio); per vedere verdetto e punti premi 🛡 Cross-check.
 8. **💾 Salva sessione**: salva JSON + Markdown e registra l'evento nella timeline (T0, T1, …).
 
 Se il verdetto è **DA_CORREGGERE**, premi **✏️ Correggi**: la risposta viene rigirata
 al canale insieme ai punti del verificatore e il cross-check viene ri-eseguito
 (max 3 rigiri; azione utente, mai automatica). Se il dibattito non converge, la
-zona C mostra sempre la risposta pulita (RISPOSTA + FORMULA per i profili
-rigorosi); le posizioni divergenti restano preservate nel verbale.
+zona C mostra sempre la risposta pulita (testo unico, senza etichette
+RISPOSTA/FORMULA); le posizioni divergenti restano preservate nel verbale.
 
 ## Le funzioni essenziali
 | Bottone | Cosa fa |
@@ -165,6 +166,6 @@ La checklist si aggiorna da sola a ogni spunta.
 | Timeout rete | Aumenta i timeout in config.json → rete, o usa un modello locale |
 | llama.cpp assente | Il motore interno si disattiva: `winget install ggml.llamacpp` o variabile `TRILOGOS_LLAMA_DIR`, oppure usa i clienti esterni |
 | Download interrotto | Rilancia il download: riprende dal file `.parziale` (HTTP Range) e verifica il checksum a fine |
-| Pulisci HW | Mostra solo proposte con guadagno stimato; nessuna chiusura automatica: seleziona e conferma |
+| Pulisci HW | (status bar, ⚡ Pulisci rapido) solo server di modelli: una conferma secca, chiusura gentile, guadagno reale; la finestra guidata con selezione e conferma resta in Opzioni → Pulisci hardware |
 
 Firmato: N47Lab — 06/10/2026 (TRILogos 3.0 «ARCA Engine»)

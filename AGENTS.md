@@ -1,7 +1,7 @@
 # AGENTS.md — TRILogos (N47Lab)
 
 ## Cos'è
-TRILogos — orchestratore locale a tre voci (A · B · C) con risposta verificata: dibattito → sintesi → risposta univoca → cross-check → verdetto (CONFERMATA / DA_CORREGGERE / NON_CONCLUSO). Versione corrente: 3.1.0 (ARCA Engine).
+TRILogos — orchestratore locale a tre voci (A · B · C) con risposta verificata: dibattito → sintesi → risposta univoca → cross-check → verdetto (CONFERMATA / DA_CORREGGERE / NON_CONCLUSO). Versione corrente: 3.2.0 (ARCA Engine).
 
 ## Vincoli non negoziabili
 - **VINCOLO PRODOTTO (N47, 04/10/2026)**: TRILogos è un'applicazione **per gli utenti generici**, non sviluppata intorno a N47. Niente personalizzazioni, dati o contesti personali hardcoded; ogni contenuto specifico (contesti di progetto, profili) è caricato dall'utente (ADD / profili). Il branding N47Lab come autore/produttore resta legittimo.
@@ -11,7 +11,7 @@ TRILogos — orchestratore locale a tre voci (A · B · C) con risposta verifica
 - **PROCESSO_RELEASE** (F0–F10) per ogni rilascio; standard visivo del laboratorio (`LabGUI`) per la UI; misure e verifiche su disco, mai memoria.
 
 ## Struttura
-- `core/` — logica (13 moduli): `canale.py` (flusso 6 passi), `modelli.py` (adapter), `clienti.py` (rilevamento clienti), `timeline.py` (eventi research-timeline), `agenti.py` (squadra Ricerca), `motore.py` + `profiler.py` + `piano.py` + `runner_llama.py` + `downloader.py` (motore interno llama.cpp), `pulizia.py` (modalità pulita), `perimetro.py` (perimetro cartella progetto), `stato.py` (flag runtime)
+- `core/` — logica (15 moduli): `canale.py` (flusso 6 passi), `modelli.py` (adapter), `clienti.py` (rilevamento clienti), `timeline.py` (eventi research-timeline), `agenti.py` (squadra Ricerca), `motore.py` + `profiler.py` + `piano.py` + `runner_llama.py` + `downloader.py` (motore interno llama.cpp), `pulizia.py` (modalità pulita), `perimetro.py` (perimetro cartella progetto), `stato.py` (flag runtime), `decisione.py` (decision model Ollama), `metro.py` (contatore tok/s)
 - `gui.py` — UI Tk (TRIVOICE + Ricerca) · `LabGUI/` — widget condivisi · `rounded.py` — pulsanti
 - `cli.py` — test da terminale · `Test/` — test locali (incluso `test_pulizia.py`) · `dev/` — script E2E (locale, gitignored)
 - `Documenti/` — checklist e design (locale, gitignored) · `sessioni/` — dati utente (MAI pubblicati)

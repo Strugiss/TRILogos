@@ -2,6 +2,31 @@
 
 Registro delle versioni di TRILogos — tutte le modifiche rilevanti.
 
+## [3.2.0] - 2026-12-19 — chiusura ramo tre-voci (soli fix)
+
+### Correzioni
+- **Sanificazione (`_sanifica`)**: preserva l'indentazione del codice e delle
+  liste (normalizza solo gli spazi interni alla riga): niente più
+  `IndentationError` sul codice generato (collaudo GUI 01/12/2026). Test di
+  regressione `Test/test_sanifica.py`.
+- **Risposta univoca a testo unico** come gli altri client: rimosse le
+  etichette `RISPOSTA:`/`FORMULA:` dall'output; il vincolo di formato resta
+  nel canale come punto unico (sempre vuoto). `Test/test_pulizia.py` aggiornato
+  (pattern C9).
+- **Cross-check automatico silenzioso** (flusso completo e Ricerca): verdetto
+  e punti non vengono più scritti in zona C; restano registrati
+  (`ultimo_verdetto`, `ultimo_punti`, versione pulita) e si mostrano solo dal
+  pulsante 🛡 Cross-check (manuale).
+- **Contatore tok/s e Σ sempre visibili** nella status bar: a riposo resta
+  l'ultimo valore noto (`⚡ 0,0 tok/s · Σ 0`).
+- **Pulizia rapida hardware** (⚡ Pulisci rapido / Pulizia rapida): dalla status
+  bar analizza, seleziona i soli server di modelli (`llama-server`), chiede una
+  conferma secca, chiude con gentilezza e ri-misura il guadagno; la finestra
+  guidata resta in Opzioni → Pulisci hardware.
+
+### Manutenzione
+- `.gitignore`: `Test/collaudi/` (evidenze di collaudo locali) escluso dal repo.
+
 ## [3.1.0] - 2026-10-06
 
 ### Novità

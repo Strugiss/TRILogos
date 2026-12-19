@@ -144,7 +144,7 @@ def modello_da_voce(voce, clienti=None, timeout=None, keep_alive=None, num_ctx=N
     return _modello_da_voce_core(voce, clienti, timeout=timeout,
                                  keep_alive=keep_alive, num_ctx=num_ctx)
 
-VERSIONE = "3.1.0"
+VERSIONE = "3.2.0"
 
 def _supporta(fn, nome_param):
     """True se la funzione/metodo accetta il parametro (API Canale estesa, fase 2)."""
